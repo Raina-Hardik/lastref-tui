@@ -1,6 +1,7 @@
 //! Ratatui rendering for the TUI screens.
 
 mod command;
+mod detail;
 mod help;
 mod opening;
 mod suggestions;
@@ -101,6 +102,7 @@ fn render_view_body(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         View::Opening => opening::render(frame, area, loaded),
         View::Timeline => timeline::render(frame, area, loaded),
         View::Suggestions => suggestions::render(frame, area, loaded),
+        View::Detail => detail::render(frame, area, loaded),
     }
 }
 
@@ -212,12 +214,15 @@ fn render_status(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
 fn footer_keys(view: View) -> &'static str {
     match view {
         View::Opening => {
-            "1 why 2 timeline 3 suggest  Tab views  d cmds  o open  r reload  ? help  q quit"
+            "1 why 2 timeline 3 suggest 4 detail  d cmds  o open  r reload  ? help  q quit"
         }
         View::Timeline => {
-            "jk move  Space toggle  a all  c clear  i invert  d cmds  1/2/3  ? help  q quit"
+            "jk move  Space toggle  a all  c clear  i invert  d cmds  1-4  ? help  q quit"
         }
         View::Suggestions => "Enter run  y apply  Esc timeline  Tab views  Ctrl-C quit",
+        View::Detail => {
+            "jk move Enter open Bksp up [/] root / filter s sort d cmds 1-4 ? help q quit"
+        }
     }
 }
 

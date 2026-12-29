@@ -17,13 +17,15 @@ pub fn render(frame: &mut Frame, area: Rect) {
             "Read-only: never scans, deletes, or runs commands.",
             Style::new().add_modifier(Modifier::BOLD),
         )),
-        Line::raw("1 why  2 timeline  3 suggest  Tab/BackTab views  ? help  o open  r reload"),
+        Line::raw("1 why  2 timeline  3 suggest  4 detail  Tab views  ? help  o open  r reload"),
         Line::raw("Timeline: arrows/hjkl move  PgUp/PgDn  Space toggle  a all  c clear  i invert"),
-        Line::raw("d delete commands   q / Ctrl-C quit"),
-        Line::raw("Suggestions: type target (B,K/KiB,M/MiB,G/GiB,T/TiB)  Enter run  y apply"),
-        Line::raw("t max if unreachable  Esc timeline  Tab view"),
+        Line::raw("d delete commands  q / Ctrl-C quit"),
+        Line::raw(
+            "Suggestions: target B/K/M/G/T (binary)  Enter run  y apply  t max  Esc timeline",
+        ),
+        Line::raw("Detail: jk move  Enter open folder  Bksp up  [/] root  / filter  s sort"),
         Line::raw("Open: Enter load  Tab recent  Backspace edit  Esc cancel"),
-        Line::raw("Command modal: Esc/d close  j/k scroll  PgUp/PgDn"),
+        Line::raw("Modal: Esc/d close  jk scroll"),
         Line::raw("Press Esc or ? to close help."),
     ];
 

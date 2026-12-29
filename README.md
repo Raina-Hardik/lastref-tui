@@ -20,9 +20,10 @@ while the UI runs unprivileged locally or over SSH.
 
 ## Status
 
-v0.1.0: opening view, timeline multi-selection, read-only delete-command
-modal, suggestions via the core optimizer, open prompt with recent paths,
-help overlay, reload, stale/inconsistent warnings, and safe terminal
+v0.2.0: opening view, timeline multi-selection, read-only delete-command
+modal, suggestions via the core optimizer, and per-file/folder detail
+drill-down over `lastref scan --detail` records, plus open prompt with recent
+paths, help overlay, reload, stale/inconsistent warnings, and safe terminal
 setup/restore.
 
 ## Build and run
@@ -44,7 +45,7 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 ## Keys
 
 - Views: `1` why is the disk full, `2` timeline, `3` suggestions,
-  `Tab`/`BackTab` cycle.
+  `4` detail, `Tab`/`BackTab` cycle.
 - Timeline: arrows or `h/j/k/l` move focus, `PgUp/PgDn`, `Home/End`;
   `Space`/`Enter` toggle the focused snapshot; `a` select all, `c` clear,
   `i` invert.
@@ -53,6 +54,12 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
   units; `KB/MB/GB/TB` are rejected as ambiguous), `Enter` run, `y` apply to
   the timeline, `t` set the target to the maximum when unreachable, `Esc`
   back to the timeline.
+- Detail (needs an index scanned with `lastref scan --detail`): `j/k` or
+  arrows move focus, `PgUp/PgDn`, `Home/End`; `Enter` opens the focused
+  folder; `Backspace` or `Left` goes up a directory; `[`/`]` cycles roots;
+  `/` or `f` edits the path filter (`Enter` keeps, `Esc` clears); `s` cycles
+  sorting (size, exclusive, shared, path). Without detail records the view
+  shows how to rescan and remains usable.
 - `o` open another index, `r` reload the current file, `?` help,
   `q` or `Ctrl-C` quit.
 - Open prompt: `Enter` load, `Tab` cycle recent paths, `Backspace` edit,
@@ -60,11 +67,11 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 
 ## Roadmap
 
-- **v0.1.0** (this release) — opening view, timeline multi-selection with live
-  freed total, read-only delete-command modal, suggestions via the core
-  optimizer.
-- **v0.2.0** — per-file/folder detail view over core v0.5 `FileDetail`
-  records, plus real-index polish.
+- **v0.1.0** — opening view, timeline multi-selection with live freed total,
+  read-only delete-command modal, suggestions via the core optimizer.
+- **v0.2.0** (this release) — per-file/folder detail view over core v0.5
+  `FileDetail` records (folder drill-down, sorting, path filter, missing-detail
+  guidance).
 - **Later (candidates)** — timeline filter/search, snapshot comparison,
   OSC52 copy, saved selections.
 

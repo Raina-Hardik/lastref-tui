@@ -426,6 +426,274 @@ pub fn shell_quote(value: &str) -> String {
     }
 }
 
+/// Sort order for the detail view entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailSort {
+    /// Largest total bytes first.
+    SizeDesc,
+    /// Largest exclusive bytes first.
+    ExclusiveDesc,
+    /// Largest shared bytes first.
+    SharedDesc,
+    /// Path ascending.
+    PathAsc,
+}
+
+impl DetailSort {
+    /// Cycle to the next sort mode.
+    pub fn next(self) -> Self {
+        match self {
+            Self::SizeDesc => Self::ExclusiveDesc,
+            Self::ExclusiveDesc => Self::SharedDesc,
+            Self::SharedDesc => Self::PathAsc,
+            Self::PathAsc => Self::SizeDesc,
+        }
+    }
+
+    /// Short display label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SizeDesc => "size",
+            Self::ExclusiveDesc => "exclusive",
+            Self::SharedDesc => "shared",
+            Self::PathAsc => "path",
+        }
+    }
+}
+
+/// Aggregated information about a root that has file detail records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetailRootInfo {
+    /// Btrfs root id.
+    pub root_id: u64,
+    /// Human-readable label (snapshot name/manager or live path).
+    pub label: String,
+    /// Subvolume path for context.
+    pub path: String,
+    /// Number of file records for this root.
+    pub file_count: usize,
+    /// Sum of file bytes (saturating; shared data is per-file as recorded).
+    pub total_bytes: u64,
+}
+
+/// Whether an entry is an aggregated folder or a file record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetailEntryKind {
+    /// Aggregated immediate child directory (recursive over its subtree).
+    Folder {
+        /// Number of file records under this folder.
+        file_count: usize,
+    },
+    /// A single file record from the index.
+    File {
+        /// Root id owning the file record.
+        root_id: u64,
+    },
+}
+
+/// One row in the detail view list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetailEntry {
+    /// Absolute path within the root (`/dir` or `/dir/file`).
+    pub path: String,
+    /// Final path segment shown in the list.
+    pub name: String,
+    /// Deduplicated allocated bytes (for folders, summed over files).
+    pub bytes: u64,
+    /// Exclusive bytes (for folders, summed over files).
+    pub exclusive_bytes: u64,
+    /// Shared bytes (for folders, summed over files).
+    pub shared_bytes: u64,
+    /// Folder or file kind.
+    pub kind: DetailEntryKind,
+}
+
+/// Roots that have at least one file detail record, ordered by root id.
+pub fn detail_roots(index: &Index) -> Vec<DetailRootInfo> {
+    let mut stats: BTreeMap<u64, (usize, u64)> = BTreeMap::new();
+    for file in &index.files {
+        let entry = stats.entry(file.root_id).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 = entry.1.saturating_add(file.bytes);
+    }
+
+    let mut labels: BTreeMap<u64, (String, String)> = BTreeMap::new();
+    for item in logical_snapshots(index) {
+        for root in &item.roots {
+            labels.entry(root.root_id).or_insert_with(|| {
+                (
+                    format!("{} [{}]", item.display_name, item.manager_label()),
+                    root.path.clone(),
+                )
+            });
+        }
+    }
+    for live in &index.live_roots {
+        labels
+            .entry(live.root_id)
+            .or_insert_with(|| (format!("live {}", live.path), live.path.clone()));
+    }
+
+    stats
+        .into_iter()
+        .map(|(root_id, (file_count, total_bytes))| {
+            let (label, path) = labels
+                .get(&root_id)
+                .cloned()
+                .unwrap_or_else(|| (format!("root {root_id}"), String::new()));
+            DetailRootInfo {
+                root_id,
+                label,
+                path,
+                file_count,
+                total_bytes,
+            }
+        })
+        .collect()
+}
+
+/// Aggregate entries for `dir` within `root_id`.
+///
+/// Immediate child folders aggregate all files in their subtree; immediate
+/// child files use the core record's bytes/exclusive/shared values directly.
+/// Shared extents are counted per referencing file/root and hardlinks are
+/// separate file records, so folder sums can exceed the extent-group totals.
+/// `filter` does a case-insensitive substring match on the entry path.
+pub fn detail_entries(
+    index: &Index,
+    root_id: u64,
+    dir: &str,
+    filter: &str,
+    sort: DetailSort,
+) -> Vec<DetailEntry> {
+    let dir = normalize_dir(dir);
+    let prefix = if dir.is_empty() {
+        String::new()
+    } else {
+        format!("{dir}/")
+    };
+    let needle = filter.trim().to_lowercase();
+
+    let mut folders: BTreeMap<String, (String, u64, u64, u64, usize)> = BTreeMap::new();
+    let mut files: Vec<DetailEntry> = Vec::new();
+
+    for file in &index.files {
+        if file.root_id != root_id {
+            continue;
+        }
+        let path = if file.path.starts_with('/') {
+            file.path.clone()
+        } else {
+            format!("/{}", file.path)
+        };
+        let remainder = if prefix.is_empty() {
+            path.strip_prefix('/').unwrap_or(&path)
+        } else {
+            match path.strip_prefix(&prefix) {
+                Some(remainder) => remainder,
+                None => continue,
+            }
+        };
+        if remainder.is_empty() {
+            continue;
+        }
+
+        if let Some(slash) = remainder.find('/') {
+            let segment = &remainder[..slash];
+            if segment.is_empty() {
+                continue;
+            }
+            let folder_path = if dir.is_empty() {
+                format!("/{segment}")
+            } else {
+                format!("{dir}/{segment}")
+            };
+            let stats = folders
+                .entry(folder_path)
+                .or_insert_with(|| (segment.to_string(), 0, 0, 0, 0));
+            stats.1 = stats.1.saturating_add(file.bytes);
+            stats.2 = stats.2.saturating_add(file.exclusive_bytes);
+            stats.3 = stats.3.saturating_add(file.shared_bytes);
+            stats.4 += 1;
+        } else {
+            files.push(DetailEntry {
+                path: path.clone(),
+                name: remainder.to_string(),
+                bytes: file.bytes,
+                exclusive_bytes: file.exclusive_bytes,
+                shared_bytes: file.shared_bytes,
+                kind: DetailEntryKind::File {
+                    root_id: file.root_id,
+                },
+            });
+        }
+    }
+
+    let mut entries: Vec<DetailEntry> = folders
+        .into_iter()
+        .map(
+            |(path, (name, bytes, exclusive_bytes, shared_bytes, file_count))| DetailEntry {
+                path,
+                name,
+                bytes,
+                exclusive_bytes,
+                shared_bytes,
+                kind: DetailEntryKind::Folder { file_count },
+            },
+        )
+        .chain(files)
+        .collect();
+
+    if !needle.is_empty() {
+        entries.retain(|entry| entry.path.to_lowercase().contains(&needle));
+    }
+
+    entries.sort_by(|left, right| match sort {
+        DetailSort::SizeDesc => right
+            .bytes
+            .cmp(&left.bytes)
+            .then_with(|| right.exclusive_bytes.cmp(&left.exclusive_bytes))
+            .then_with(|| left.path.cmp(&right.path)),
+        DetailSort::ExclusiveDesc => right
+            .exclusive_bytes
+            .cmp(&left.exclusive_bytes)
+            .then_with(|| right.bytes.cmp(&left.bytes))
+            .then_with(|| left.path.cmp(&right.path)),
+        DetailSort::SharedDesc => right
+            .shared_bytes
+            .cmp(&left.shared_bytes)
+            .then_with(|| right.bytes.cmp(&left.bytes))
+            .then_with(|| left.path.cmp(&right.path)),
+        DetailSort::PathAsc => left.path.cmp(&right.path),
+    });
+    entries
+}
+
+/// Normalize a directory path within a root: `""` for root, `/a/b` otherwise.
+pub fn normalize_dir(dir: &str) -> String {
+    let trimmed = dir.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.starts_with('/') {
+        trimmed.to_string()
+    } else {
+        format!("/{trimmed}")
+    }
+}
+
+/// Parent directory of a normalized directory path, or `None` at root.
+pub fn parent_dir(dir: &str) -> Option<String> {
+    let normalized = normalize_dir(dir);
+    if normalized.is_empty() {
+        return None;
+    }
+    match normalized.rfind('/') {
+        Some(0) | None => Some(String::new()),
+        Some(index) => Some(normalized[..index].to_string()),
+    }
+}
+
 /// Parse an RFC 3339 timestamp into `(unix_seconds, nanoseconds)`.
 fn parse_rfc3339_utc(raw: &str) -> Option<(i64, u32)> {
     let text = raw.trim();
@@ -972,5 +1240,193 @@ mod tests {
             commands.snapper,
             vec!["sudo snapper -c 'root home' delete 1"]
         );
+    }
+
+    #[test]
+    fn detail_roots_are_summarized_and_labelled() {
+        let roots = detail_roots(&fixture());
+        assert_eq!(roots.len(), 3);
+        assert_eq!(roots[0].root_id, 256);
+        assert_eq!(roots[0].label, "live /");
+        assert_eq!(roots[0].file_count, 2);
+        assert_eq!(roots[0].total_bytes, 10240);
+        assert_eq!(roots[1].root_id, 257);
+        assert_eq!(roots[1].label, "1 [snapper/root]");
+        assert_eq!(roots[1].total_bytes, 8192);
+        assert_eq!(roots[2].root_id, 258);
+        assert_eq!(roots[2].total_bytes, 1024);
+    }
+
+    #[test]
+    fn detail_entries_lists_folders_and_files_with_sorting() {
+        let index = fixture();
+        let entries = detail_entries(&index, 256, "", "", DetailSort::SizeDesc);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].path, "/file.bin");
+        assert_eq!(entries[0].bytes, 8192);
+        assert_eq!(entries[0].exclusive_bytes, 4096);
+        assert_eq!(entries[0].shared_bytes, 4096);
+        assert_eq!(entries[0].kind, DetailEntryKind::File { root_id: 256 });
+        assert_eq!(entries[1].path, "/dir");
+        assert_eq!(entries[1].name, "dir");
+        assert_eq!(entries[1].bytes, 2048);
+        assert_eq!(entries[1].kind, DetailEntryKind::Folder { file_count: 1 });
+
+        let path_sorted = detail_entries(&index, 256, "", "", DetailSort::PathAsc);
+        assert_eq!(path_sorted[0].path, "/dir");
+        assert_eq!(path_sorted[1].path, "/file.bin");
+
+        let inside = detail_entries(&index, 256, "/dir", "", DetailSort::SizeDesc);
+        assert_eq!(inside.len(), 1);
+        assert_eq!(inside[0].path, "/dir/other.bin");
+        assert_eq!(inside[0].bytes, 2048);
+        assert!(detail_entries(&index, 256, "dir", "", DetailSort::SizeDesc).len() == 1);
+    }
+
+    #[test]
+    fn detail_entries_filter_is_case_insensitive_path_substring() {
+        let index = fixture();
+        let filtered = detail_entries(&index, 256, "", "FILE", DetailSort::SizeDesc);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].path, "/file.bin");
+        let dir_match = detail_entries(&index, 256, "", "DIR", DetailSort::SizeDesc);
+        assert_eq!(dir_match.len(), 1);
+        assert_eq!(dir_match[0].path, "/dir");
+        let inner = detail_entries(&index, 256, "/dir", "other", DetailSort::SizeDesc);
+        assert_eq!(inner.len(), 1);
+        assert!(detail_entries(&index, 256, "", "zzz", DetailSort::SizeDesc).is_empty());
+    }
+
+    #[test]
+    fn detail_entries_aggregate_nested_folders_and_hardlinks() {
+        let mut index = empty_index(Vec::new(), Vec::new());
+        index.files = vec![
+            lastref_core::FileDetail {
+                root_id: 1,
+                path: "/a/b/one".to_string(),
+                bytes: 100,
+                exclusive_bytes: 60,
+                shared_bytes: 40,
+            },
+            lastref_core::FileDetail {
+                root_id: 1,
+                path: "/a/b/two".to_string(),
+                bytes: 200,
+                exclusive_bytes: 100,
+                shared_bytes: 100,
+            },
+            lastref_core::FileDetail {
+                root_id: 1,
+                path: "/a/c/three".to_string(),
+                bytes: 50,
+                exclusive_bytes: 50,
+                shared_bytes: 0,
+            },
+            lastref_core::FileDetail {
+                root_id: 1,
+                path: "/a/f".to_string(),
+                bytes: 25,
+                exclusive_bytes: 25,
+                shared_bytes: 0,
+            },
+            lastref_core::FileDetail {
+                root_id: 1,
+                path: "/top".to_string(),
+                bytes: 999,
+                exclusive_bytes: 999,
+                shared_bytes: 0,
+            },
+            // Two hardlink paths must each count as a file record.
+            lastref_core::FileDetail {
+                root_id: 1,
+                path: "/h/link1".to_string(),
+                bytes: 500,
+                exclusive_bytes: 500,
+                shared_bytes: 0,
+            },
+            lastref_core::FileDetail {
+                root_id: 1,
+                path: "/h/link2".to_string(),
+                bytes: 500,
+                exclusive_bytes: 500,
+                shared_bytes: 0,
+            },
+        ];
+        let entries = detail_entries(&index, 1, "", "", DetailSort::PathAsc);
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, vec!["/a", "/h", "/top"]);
+        assert_eq!(entries[0].bytes, 375);
+        assert_eq!(entries[0].exclusive_bytes, 235);
+        assert_eq!(entries[0].shared_bytes, 140);
+        assert_eq!(entries[0].kind, DetailEntryKind::Folder { file_count: 4 });
+        assert_eq!(entries[1].bytes, 1000);
+        assert_eq!(entries[1].kind, DetailEntryKind::Folder { file_count: 2 });
+
+        let a_entries = detail_entries(&index, 1, "/a", "", DetailSort::SizeDesc);
+        let a_paths: Vec<&str> = a_entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(a_paths, vec!["/a/b", "/a/c", "/a/f"]);
+        assert_eq!(a_entries[0].kind, DetailEntryKind::Folder { file_count: 2 });
+        assert_eq!(a_entries[0].bytes, 300);
+    }
+
+    #[test]
+    fn detail_sort_modes_cycle_and_order_correctly() {
+        assert_eq!(DetailSort::SizeDesc.next(), DetailSort::ExclusiveDesc);
+        assert_eq!(DetailSort::ExclusiveDesc.next(), DetailSort::SharedDesc);
+        assert_eq!(DetailSort::SharedDesc.next(), DetailSort::PathAsc);
+        assert_eq!(DetailSort::PathAsc.next(), DetailSort::SizeDesc);
+
+        let mut index = empty_index(Vec::new(), Vec::new());
+        index.files = vec![
+            lastref_core::FileDetail {
+                root_id: 1,
+                path: "/file".to_string(),
+                bytes: 300,
+                exclusive_bytes: 10,
+                shared_bytes: 90,
+            },
+            lastref_core::FileDetail {
+                root_id: 1,
+                path: "/dir/child".to_string(),
+                bytes: 200,
+                exclusive_bytes: 200,
+                shared_bytes: 0,
+            },
+        ];
+        assert_eq!(
+            detail_entries(&index, 1, "", "", DetailSort::SizeDesc)[0].path,
+            "/file"
+        );
+        assert_eq!(
+            detail_entries(&index, 1, "", "", DetailSort::ExclusiveDesc)[0].path,
+            "/dir"
+        );
+        assert_eq!(
+            detail_entries(&index, 1, "", "", DetailSort::SharedDesc)[0].path,
+            "/file"
+        );
+        assert_eq!(
+            detail_entries(&index, 1, "", "", DetailSort::PathAsc)[0].path,
+            "/dir"
+        );
+    }
+
+    #[test]
+    fn detail_helpers_normalize_and_parent() {
+        assert_eq!(normalize_dir(""), "");
+        assert_eq!(normalize_dir("/"), "");
+        assert_eq!(normalize_dir("dir/sub/"), "/dir/sub");
+        assert_eq!(normalize_dir("/dir/sub/"), "/dir/sub");
+        assert_eq!(parent_dir(""), None);
+        assert_eq!(parent_dir("/dir"), Some(String::new()));
+        assert_eq!(parent_dir("/dir/sub"), Some("/dir".to_string()));
+        assert_eq!(parent_dir("/dir/sub/"), Some("/dir".to_string()));
+    }
+
+    #[test]
+    fn detail_roots_empty_without_file_records() {
+        let index = empty_index(Vec::new(), Vec::new());
+        assert!(detail_roots(&index).is_empty());
+        assert!(detail_entries(&index, 1, "", "", DetailSort::SizeDesc).is_empty());
     }
 }
