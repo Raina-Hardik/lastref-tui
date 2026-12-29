@@ -1,6 +1,6 @@
 # Proof notes
 
-Validation performed on the v0.1.0–v0.2.0 TUI in addition to the automated
+Validation performed on the v0.1.0–v0.2.1 TUI in addition to the automated
 test suite (`mise run check`).
 
 ## Automated checks
@@ -72,7 +72,7 @@ The fixture includes `--detail`-style file records:
   entries are cached and recomputed only on root/dir/filter/sort changes.
 - The event loop only redraws after input events, not on a timer.
 
-## Known limits (v0.2.0)
+## Known limits (v0.2.1)
 
 - Timeshift commands are shown only for fully selected logical snapshots;
   partial selections show a warning and rely on the manual subvolume fallback
