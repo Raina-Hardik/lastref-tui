@@ -23,7 +23,15 @@ CI runs:
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace --all-targets`
 
-Run the same checks locally before opening a PR.
+Run the same checks locally before opening a PR. With [mise](https://mise.jdx.dev/):
+
+- `mise run fmt` — formatting check
+- `mise run lint` — clippy with warnings denied
+- `mise run test` — full test suite
+- `mise run check` — all of the above
+- `mise run tag vX.Y.Z` — tag and push a release from clean synchronized master
+
+Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
 
 ## Pull requests
 
@@ -31,7 +39,7 @@ Run the same checks locally before opening a PR.
 - Every PR must reference the issue it closes in the description, e.g.
   `Closes #123`.
 - PR titles follow `verb(scope): desc`, e.g.
-  `fix(scanner): handle empty extent`. The PR title becomes the squash-merge
+  `fix(app): handle empty index`. The PR title becomes the squash-merge
   commit message, so keep it accurate.
 - Commit messages inside the PR can be whatever you like; they are squashed.
 - Keep the description short: what changed and why.
@@ -42,7 +50,7 @@ You're welcome to use AI tools. If you do:
 
 - tick the AI box in the PR template, and
 - end the PR title with `[AI:<model>]`, e.g.
-  `fix(scanner): handle empty extent [AI:claude-opus-4-6]`.
+  `fix(app): handle empty index [AI:claude-opus-4-6]`.
 
 The checkbox and the `[AI:<model>]` title suffix must match: both or neither.
 Use the model's short slug in the tag.
