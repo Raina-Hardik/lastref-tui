@@ -22,10 +22,6 @@ use crate::format::{format_bytes, sanitize_text};
 pub const MIN_WIDTH: u16 = 80;
 /// Minimum terminal height; below this a "too small" message is shown.
 pub const MIN_HEIGHT: u16 = 24;
-/// Maximum shell width; larger terminals get a centered dashboard.
-const MAX_SHELL_WIDTH: u16 = 132;
-/// Maximum shell height; larger terminals get a centered dashboard.
-const MAX_SHELL_HEIGHT: u16 = 60;
 
 /// Render the entire application frame.
 pub fn render(frame: &mut Frame, state: &AppState) {
@@ -104,6 +100,19 @@ pub(crate) fn pad_width(text: &str, width: usize) -> String {
     out
 }
 
+/// Inset a panel's inner area by one column on each side for breathing room.
+pub(crate) fn pad_x(area: Rect) -> Rect {
+    if area.width <= 2 {
+        return area;
+    }
+    Rect {
+        x: area.x + 1,
+        y: area.y,
+        width: area.width - 2,
+        height: area.height,
+    }
+}
+
 pub(crate) fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
     let width = width.min(area.width);
     let height = height.min(area.height);
@@ -116,13 +125,15 @@ pub(crate) fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
 }
 
 fn shell_area(area: Rect) -> Rect {
-    let width = area.width.min(MAX_SHELL_WIDTH);
-    let height = area.height.min(MAX_SHELL_HEIGHT);
+    // Fill the terminal with a small breathing margin on larger screens
+    // instead of squeezing into a narrow fixed-width column.
+    let margin_x = if area.width >= 96 { 2 } else { 0 };
+    let margin_y = if area.height >= 28 { 1 } else { 0 };
     Rect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + (area.height - height) / 2,
-        width,
-        height,
+        x: area.x + margin_x,
+        y: area.y + margin_y,
+        width: area.width.saturating_sub(margin_x * 2),
+        height: area.height.saturating_sub(margin_y * 2),
     }
 }
 
@@ -263,8 +274,8 @@ fn header_lines(
 ) -> Vec<Line<'static>> {
     let (mut tabs, tabs_width) = tabs_spans(active);
     let (meta, meta_width) = meta_spans(index, inner_width);
-    if tabs_width + 1 + meta_width <= inner_width {
-        let pad = inner_width.saturating_sub(tabs_width + meta_width);
+    if tabs_width + meta_width + 2 <= inner_width {
+        let pad = inner_width.saturating_sub(tabs_width + meta_width + 1);
         tabs.push(Span::raw(" ".repeat(pad)));
         tabs.extend(meta);
         vec![Line::from(tabs)]
@@ -294,7 +305,7 @@ fn render_loaded_shell(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         }
         render_view_body(frame, body, loaded);
         render_status(frame, status, loaded);
-        render_footer(frame, footer, loaded.view);
+        render_footer(frame, footer, loaded);
     } else {
         let [header_area, body, status, footer] = Layout::vertical([
             Constraint::Length(header_height),
@@ -306,11 +317,37 @@ fn render_loaded_shell(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         render_header(frame, header_area, loaded);
         render_view_body(frame, body, loaded);
         render_status(frame, status, loaded);
-        render_footer(frame, footer, loaded.view);
+        render_footer(frame, footer, loaded);
     }
 
     if loaded.command_modal.is_some() {
         command::render(frame, area, loaded);
+    }
+}
+
+fn opening_footer_hints(loaded: &LoadedState) -> &'static [(&'static str, &'static str)] {
+    if loaded.opening.bucket.is_some() {
+        if loaded.opening.reading {
+            &[("Bksp/Esc", "back"), ("?", "help"), ("q", "quit")]
+        } else {
+            &[
+                ("↑↓", "move"),
+                ("Enter", "read"),
+                ("Bksp", "back"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]
+        }
+    } else {
+        &[
+            ("←→↑↓", "move"),
+            ("Enter", "open"),
+            ("Tab", "views"),
+            ("?", "help"),
+            ("q", "quit"),
+            ("o", "open"),
+            ("r", "reload"),
+        ]
     }
 }
 
@@ -374,36 +411,29 @@ fn render_status(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     };
     let line = Line::from(vec![
         Span::styled(
-            format!(" Selected {fully_selected}/{total_items}{partial_text} "),
+            format!("Selected {fully_selected}/{total_items}{partial_text}"),
             theme::accent(),
         ),
-        Span::raw(" "),
+        Span::raw("  ·  "),
         Span::styled(format!("freed {}", format_bytes(freed)), theme::success()),
-        Span::raw(" "),
+        Span::raw("  "),
         Span::styled(
             format!("+ {} meta", format_bytes(freed_metadata)),
             theme::muted(),
         ),
-        Span::styled("  ·  ", theme::muted()),
+        Span::raw("  ·  "),
         Span::raw(format!(
             "data {} → {}",
             format_bytes(index.totals.data_used_bytes),
             format_bytes(remaining)
         )),
     ]);
-    frame.render_widget(Paragraph::new(line), area);
+    frame.render_widget(Paragraph::new(line).centered(), area);
 }
 
-fn footer_hints(view: View) -> &'static [(&'static str, &'static str)] {
-    match view {
-        View::Opening => &[
-            ("Tab", "views"),
-            ("d", "commands"),
-            ("?", "help"),
-            ("q", "quit"),
-            ("o", "open"),
-            ("r", "reload"),
-        ],
+fn footer_hints(loaded: &LoadedState) -> &'static [(&'static str, &'static str)] {
+    match loaded.view {
+        View::Opening => opening_footer_hints(loaded),
         View::Timeline => &[
             ("Space", "toggle"),
             ("d", "commands"),
@@ -425,7 +455,6 @@ fn footer_hints(view: View) -> &'static [(&'static str, &'static str)] {
         View::Detail => &[
             ("jk", "move"),
             ("Enter", "folder"),
-            ("/", "filter"),
             ("?", "help"),
             ("q", "quit"),
             ("s", "sort"),
@@ -436,9 +465,9 @@ fn footer_hints(view: View) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-fn render_footer(frame: &mut Frame, area: Rect, view: View) {
-    let line = theme::key_hints(footer_hints(view), area.width as usize);
-    frame.render_widget(Paragraph::new(line), area);
+fn render_footer(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
+    let line = theme::key_hints(footer_hints(loaded), area.width as usize);
+    frame.render_widget(Paragraph::new(line).centered(), area);
 }
 
 #[cfg(test)]
@@ -669,12 +698,16 @@ mod tests {
     }
 
     #[test]
-    fn wide_screen_centers_the_shell() {
+    fn wide_screen_uses_full_width_with_small_margin() {
         let state = loaded_state();
         let text = screen(&state, 150, 45);
-        let first = text.lines().next().unwrap();
-        assert!(first.starts_with("         ╭"), "{first:?}");
-        assert!(first.contains("lastref"));
+        let lines: Vec<&str> = text.lines().collect();
+        // One blank margin row/column around the shell on large terminals.
+        assert!(lines[0].trim().is_empty());
+        assert!(lines[1].starts_with("  ╭"), "{:?}", lines[1]);
+        assert!(lines[1].trim_end().ends_with('╮'), "{:?}", lines[1]);
+        assert!(display_width(lines[1].trim_end()) >= 140);
+        assert!(lines[2].starts_with("  │"));
     }
 
     #[test]

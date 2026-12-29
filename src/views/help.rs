@@ -34,9 +34,8 @@ pub fn render(frame: &mut Frame, area: Rect) {
         Line::raw("  target: B, K/KiB, M/MiB, G/GiB, T/TiB (results update live)"),
         Line::raw("  Enter validate   y apply   t max if unreachable   Esc timeline"),
         Line::raw(""),
-        heading("Detail"),
-        Line::raw("  jk move  Enter folder  Bksp/Left up  [/] root  s sort  / filter"),
-        Line::raw("  filter: Enter keep, Esc clear  ·  text entry captures digits/q"),
+        Line::raw("  Detail: jk move  Enter folder  Bksp/Left up  [/] root  s sort"),
+        Line::raw("  Why: arrows select  Enter open/read  Bksp/Esc back"),
         heading("Open index"),
         Line::raw("  Enter load (empty=recent)  Tab/Up/Down recent  Bksp  Esc quit"),
         Line::raw("  Modal: Esc/d close  j/k scroll  PgUp/PgDn  ·  Esc/? close help"),
@@ -49,5 +48,7 @@ pub fn render(frame: &mut Frame, area: Rect) {
             Span::styled(" Help ", theme::accent()),
             Span::styled("· ? or Esc closes ", theme::muted()),
         ]));
-    frame.render_widget(Paragraph::new(lines).block(block), popup);
+    let inner = crate::views::pad_x(block.inner(popup));
+    frame.render_widget(block, popup);
+    frame.render_widget(Paragraph::new(lines), inner);
 }

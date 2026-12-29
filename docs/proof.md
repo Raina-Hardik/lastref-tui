@@ -48,10 +48,11 @@ verified terminal output/exit behavior:
   suggestions max shortcut rerun, read-only modal, Unicode/control-character
   rendering, and resizing a 79×23 terminal to 80×24 (too-small message →
   rendered UI, clean exit and restore).
-- `mise run check` green (138 unit + 6 CLI tests at v0.3.0). Layout tests
-  cover minimum 80×24, wide centered shell (150×45), treemap geometry/non-
-  overlap, live suggestion preview, control-character sanitization, and
-  Unicode width handling.
+- `mise run check` green (140 unit + 6 CLI tests at v0.4.0). Layout tests
+  cover minimum 80×24, full-width spacious shell (150×45), treemap
+  geometry/non-overlap and focus, bucket drill-down/read/back navigation,
+  live suggestion preview, control-character sanitization, and Unicode width
+  handling.
 - Bare launch smoke test (PTY): open prompt → empty Enter loads the selected
   recent index → `2` switches to timeline; verified after canonical recents.
 

@@ -8,18 +8,22 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::LoadedState;
 use crate::format::{format_bytes, format_percent};
-use crate::model_view::{OpeningBuckets, opening_buckets};
-use crate::views::theme;
+use crate::model_view::{BucketKind, OpeningBuckets, bucket_entries, opening_buckets};
 use crate::views::treemap::{Treemap, TreemapItem};
+use crate::views::{centered_rect, theme, truncate_width};
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
+    if let Some(kind) = loaded.opening.bucket {
+        render_bucket(frame, area, loaded, kind);
+        return;
+    }
     let index = &loaded.index;
     let buckets = opening_buckets(index);
     let [left, right] =
         Layout::horizontal([Constraint::Percentage(56), Constraint::Percentage(44)])
             .spacing(1)
             .areas(area);
-    render_treemap(frame, left, &buckets);
+    render_treemap(frame, left, &buckets, loaded.opening.focus);
     render_summary(
         frame,
         right,
@@ -29,7 +33,97 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     );
 }
 
-fn render_treemap(frame: &mut Frame, area: Rect, buckets: &OpeningBuckets) {
+fn render_bucket(frame: &mut Frame, area: Rect, loaded: &LoadedState, kind: BucketKind) {
+    let entries = bucket_entries(&loaded.index, kind);
+    let title = Line::from(vec![
+        Span::styled(format!(" {} ", kind.label()), theme::accent()),
+        Span::styled(format!("· {} entries ", entries.len()), theme::muted()),
+    ]);
+    let block = theme::panel(title, true);
+    let inner = crate::views::pad_x(block.inner(area));
+    frame.render_widget(block, area);
+
+    if entries.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "Nothing in this bucket.",
+                theme::muted(),
+            )))
+            .centered(),
+            inner,
+        );
+        return;
+    }
+
+    if loaded.opening.reading {
+        let index = loaded.opening.entry_focus.min(entries.len() - 1);
+        let entry = &entries[index];
+        let mut lines = vec![
+            Line::from(Span::styled(
+                entry.title.clone(),
+                Style::new()
+                    .fg(ratatui::style::Color::Cyan)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            )),
+            Line::from(vec![
+                Span::styled("Size  ", theme::muted()),
+                Span::styled(format_bytes(entry.bytes), theme::success()),
+            ]),
+            Line::raw(""),
+        ];
+        for detail in &entry.details {
+            lines.push(Line::from(format!("• {detail}")));
+        }
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled(
+            "Press Bksp or Esc to go back",
+            theme::muted(),
+        )));
+        let width = inner.width.saturating_sub(4).clamp(40, 84);
+        let height = (lines.len() as u16 + 3).min(inner.height);
+        let content = centered_rect(width, height, inner);
+        frame.render_widget(
+            Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }),
+            content,
+        );
+        return;
+    }
+
+    let rows = inner.height as usize;
+    if rows == 0 {
+        return;
+    }
+    let start = loaded
+        .opening
+        .entry_focus
+        .saturating_sub(rows / 2)
+        .min(entries.len().saturating_sub(rows));
+    let width = inner.width as usize;
+    let mut lines = Vec::new();
+    for (index, entry) in entries.iter().enumerate().skip(start).take(rows) {
+        let focused = index == loaded.opening.entry_focus;
+        let marker = if focused { '▸' } else { ' ' };
+        let size = format!("{:>10}", format_bytes(entry.bytes));
+        let title_width = width.saturating_sub(2 + 1 + 10).max(8);
+        let title = truncate_width(&entry.title, title_width);
+        let used = crate::views::display_width(&title);
+        let pad = title_width.saturating_sub(used);
+        let row = format!("{marker} {title}{} {size}", " ".repeat(pad));
+        let row = truncate_width(&row, width);
+        if focused {
+            lines.push(Line::from(Span::styled(row, theme::selected_row())));
+        } else {
+            let body: String = row.chars().skip(2).collect();
+            lines.push(Line::from(vec![
+                Span::styled(format!("{marker} "), theme::muted()),
+                Span::raw(body),
+            ]));
+        }
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn render_treemap(frame: &mut Frame, area: Rect, buckets: &OpeningBuckets, focus: usize) {
     let block = theme::panel(theme::panel_title("Disk usage", true), true);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -76,6 +170,7 @@ fn render_treemap(frame: &mut Frame, area: Rect, buckets: &OpeningBuckets) {
         Treemap {
             items: &items,
             total,
+            focus: Some(focus.min(items.len().saturating_sub(1))),
         },
         inner,
     );
@@ -89,7 +184,7 @@ fn render_summary(
     stale: bool,
 ) {
     let block = theme::panel(theme::panel_title("Why is this disk full?", true), true);
-    let inner = block.inner(area);
+    let inner = crate::views::pad_x(block.inner(area));
     frame.render_widget(block, area);
     let width = inner.width as usize;
     let use_color = theme::colors_enabled();
@@ -182,15 +277,10 @@ fn render_summary(
         format_bytes(buckets.system_used_bytes)
     )));
 
-    if buckets.consistent && no_snapshots {
+    if no_snapshots && buckets.consistent {
         lines.push(Line::from(
             "No snapshots found. Configure Snapper or Timeshift and rescan.",
         ));
-    } else {
-        lines.push(Line::from(Span::styled(
-            "Snapshots can free only one-snapshot + shared data.",
-            theme::muted(),
-        )));
     }
 
     if !buckets.consistent {
@@ -203,13 +293,18 @@ fn render_summary(
             theme::warn(),
         )));
         lines.push(Line::from(Span::styled(
-            "Warning: inconsistent index totals (stale scan?); rescan for reliable results.",
+            "Warning: inconsistent index totals (stale scan?); rescan.",
             theme::warn(),
         )));
     } else if stale {
         lines.push(Line::from(Span::styled(
-            "STALE: filesystem changed during scan; rescan for reliable results.",
+            "STALE: filesystem changed during scan; rescan.",
             theme::warn(),
+        )));
+    } else if !no_snapshots {
+        lines.push(Line::from(Span::styled(
+            "Snapshots free only one-snapshot + shared data.",
+            theme::muted(),
         )));
     }
 
@@ -313,5 +408,39 @@ mod tests {
         assert!(narrow.contains("Disk usage"));
         assert!(wide.contains("Disk usage"));
         assert!(wide.contains("Why is this disk full?"));
+    }
+
+    #[test]
+    fn opening_bucket_is_selectable_and_readable() {
+        let mut state = state_with(fixture());
+        let enter = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        );
+        let text = render_screen(&state, 80, 24);
+        assert!(text.contains("▸ Live"));
+        state.handle_key(enter);
+        let text = render_screen(&state, 80, 24);
+        assert!(text.contains("Live data"));
+        assert!(text.contains("live /"), "{text}");
+        assert!(text.contains("4.0 KiB"), "{text}");
+        // Enter on an entry opens the readable detail card.
+        state.handle_key(enter);
+        let text = render_screen(&state, 80, 24);
+        assert!(text.contains("snapshot 1 [snapper/root]"), "{text}");
+        assert!(text.contains("Bksp or Esc to go back"));
+        // Backspace walks back to the list, then to the treemap.
+        state.handle_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Backspace,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        let text = render_screen(&state, 80, 24);
+        assert!(text.contains("live /"));
+        state.handle_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Backspace,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        let text = render_screen(&state, 80, 24);
+        assert!(text.contains("Disk usage"));
     }
 }

@@ -42,7 +42,7 @@ pub fn render(
             Span::styled(" lastref ", theme::accent()),
             Span::styled("open index ", theme::muted()),
         ]));
-    let inner = block.inner(popup);
+    let inner = crate::views::pad_x(block.inner(popup));
     frame.render_widget(block, popup);
     let width = inner.width as usize;
 

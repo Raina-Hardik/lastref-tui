@@ -21,13 +21,14 @@ while the UI runs unprivileged locally or over SSH.
 
 ## Status
 
-v0.3.0: Impala/diskonaut-inspired visual redesign with a centered responsive
-shell, rounded colored panels and tabs, a proportional treemap for disk
-usage buckets, side-by-side timeline/detail panels, centered suggestion/open
-cards, live-updating suggestions, colored selection highlights, and key-hint
-footers. Functionality: opening view, timeline multi-selection, read-only
-delete-command modal, suggestions via the core optimizer, per-file/folder
-detail drill-down over `lastref scan --detail` records, open prompt with
+v0.4.0: simpler, spacious UI — full-width dashboard with small margins and
+inner padding, centered status/key-hint footer, interactive disk-usage
+treemap you can walk with arrows and open with Enter to read bucket and entry
+details (Backspace/Esc back), clean side-by-side timeline/detail panels,
+full-panel Suggestions form with live results, centered open/help/modal
+popups, and no filter-input mode in Detail. Functionality: timeline
+multi-selection, read-only delete-command modal, core optimizer suggestions,
+per-file/folder detail over `lastref scan --detail` records, open prompt with
 recent paths, help overlay, reload, stale/inconsistent warnings, and safe
 terminal setup/restore. Minimum terminal 80×24.
 
@@ -51,6 +52,9 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 
 - Views: `1` why is the disk full, `2` timeline, `3` suggestions,
   `4` detail, `Tab`/`BackTab` cycle.
+- Why: arrows/`hjkl` move between the colored disk-usage tiles, `Enter`
+  opens the bucket, `Enter` again reads an entry's details, `Backspace`/`Esc`
+  steps back out to the treemap.
 - Timeline: arrows or `h/j/k/l` move focus, `PgUp/PgDn`, `Home/End`;
   `Space`/`Enter` toggle the focused snapshot; `a` select all, `c` clear,
   `i` invert.
@@ -62,9 +66,8 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 - Detail (needs an index scanned with `lastref scan --detail`): `j/k` or
   arrows move focus, `PgUp/PgDn`, `Home/End`; `Enter` opens the focused
   folder; `Backspace` or `Left` goes up a directory; `[`/`]` cycles roots;
-  `/` or `f` edits the path filter (`Enter` keeps, `Esc` clears); `s` cycles
-  sorting (size, exclusive, shared, path). Without detail records the view
-  shows how to rescan and remains usable.
+  `s` cycles sorting (size, exclusive, shared, path). Without detail records
+  the view shows how to rescan and remains usable.
 - `o` open another index, `r` reload the current file, `?` help,
   `q` or `Ctrl-C` quit.
 - Open prompt: `Enter` load the typed path (or the selected recent when the
@@ -82,12 +85,16 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
   status/help, and no-TTY error handling.
 - **v0.2.2** — open prompt selectable recents/empty-Enter load, canonical
   recent paths, clearer prompt instructions/footer.
-- **v0.3.0** (this release) — Impala/diskonaut-style responsive UI redesign:
-  centered shell, colored rounded panels/tabs, treemap opening view,
-  side-by-side timeline/detail panels, centered cards, live suggestions,
-  highlighted rows and key-hint footers.
-- **Later (candidates)** — timeline filter/search, snapshot comparison,
-  OSC52 copy, saved selections.
+- **v0.3.0** — Impala/diskonaut-style responsive UI redesign: colored rounded
+  panels/tabs, treemap opening view, side-by-side timeline/detail panels,
+  centered cards, live suggestions, highlighted rows and key-hint footers.
+- **v0.4.0** (this release) — super-simple spacious UI: full-width dashboard
+  with inner padding and centered footer/status, interactive treemap
+  walkthrough (arrows/Enter/Backspace to read bucket and entry details),
+  full-panel Suggestions form with live results, filter input removed from
+  Detail, centered padded popups.
+- **Later (candidates)** — timeline search, snapshot comparison, OSC52 copy,
+  saved selections.
 
 ## Contributing
 

@@ -169,5 +169,29 @@
   recent rows; help is sectioned; the delete modal uses warn title/footer,
   command `$` prompts, colored section headings, and fixed key hints.
 - **Reactive behavior:** layouts reflow on resize, suggestions update live,
-  detail filters/sorts recompute on every keystroke, and selection/status math
-  updates immediately via core `Index::freed_bytes`.
+  detail sorts recompute immediately, and selection/status math updates via
+  core `Index::freed_bytes`.
+
+## 2026-12-29 — super-simple spacious UI + treemap walkthrough (v0.4.0)
+
+- **Spacious layout:** removed the fixed 132×60 shell cap that squeezed
+  content into a narrow column on wide terminals. The dashboard now fills the
+  terminal with a small margin (2 cols / 1 row when space allows) and adds one
+  column of inner padding to panels. Status and key-hint footer lines are
+  centered so the bottom bar aligns visually with centered content.
+- **Interactive opening walkthrough:** the treemap tiles are focusable. Arrows
+  or `hjkl` move the double-border highlight between Live / One / Shared /
+  Unexplained. `Enter` opens the bucket as a simple list of owner-group or
+  snapshot entries with byte sizes; `Enter` again opens a readable detail card
+  with owner paths and explanation; `Backspace`/`Esc` walks back out. Bucket
+  entries are computed by `model_view::bucket_entries` from core extent groups
+  (no invented math).
+- **Suggestions:** now a full-body panel instead of a small floating card;
+  the form/status content is centered in the panel, the input line is a full
+  highlighted bar, and results still update live while typing.
+- **Detail simplification:** removed the `/` filter-input mode entirely so
+  there is no awkward inline text editing during browsing; navigation is just
+  arrows/Enter/Backspace, `[`/`]` roots, and `s` sort. Meta line is one simple
+  breadcrumb/sort line.
+- **Help/modal/prompt:** padded popup content, help includes the Why
+  walkthrough and no longer mentions filter mode.
