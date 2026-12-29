@@ -1,0 +1,13 @@
+{"kind":"header","format":"lastref-index","version":2,"scanned_at":"2026-12-29T12:00:00Z","filesystem":{"uuid":"11111111-2222-3333-4444-555555555555","mountpoint":"/","generation_start":42,"generation_end":42,"stale":false},"snapshots":[{"id":"snapper:root:1","root_id":257,"parent_root_id":259,"source_root_id":256,"parent_uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","path":"/.snapshots/1/snapshot","manager":"snapper","config":"root","display_name":"1","timestamp":"2026-12-29T11:00:00Z"},{"id":"snapper:root:2","root_id":258,"parent_root_id":259,"source_root_id":256,"path":"/.snapshots/2/snapshot","manager":"snapper","config":"root","display_name":"2","timestamp":"2026-12-29T11:30:00Z"}],"live_roots":[{"root_id":256,"path":"/"}],"totals":{"accounted_data_bytes":12288,"unexplained_data_bytes":4096,"data_used_bytes":16384,"metadata_used_bytes":8192,"system_used_bytes":64,"accounted_metadata_bytes":6144,"unexplained_metadata_bytes":2048}}
+{"kind":"group","owners":[256],"bytes":2048}
+{"kind":"group","owners":[256,257],"bytes":4096}
+{"kind":"group","owners":[257],"bytes":2048}
+{"kind":"group","owners":[257,258],"bytes":4096}
+{"kind":"metadata_group","owners":[256,257],"bytes":1024}
+{"kind":"metadata_group","owners":[257],"bytes":1024}
+{"kind":"metadata_group","owners":[257,258],"bytes":2048}
+{"kind":"metadata_group","owners":[258],"bytes":2048}
+{"kind":"file","root_id":256,"path":"/dir/other.bin","bytes":2048,"exclusive_bytes":2048,"shared_bytes":0}
+{"kind":"file","root_id":256,"path":"/file.bin","bytes":8192,"exclusive_bytes":4096,"shared_bytes":4096}
+{"kind":"file","root_id":257,"path":"/file.bin","bytes":8192,"exclusive_bytes":0,"shared_bytes":8192}
+{"kind":"file","root_id":258,"path":"/snap-only.txt","bytes":1024,"exclusive_bytes":1024,"shared_bytes":0}
