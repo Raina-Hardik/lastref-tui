@@ -18,8 +18,11 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let suggestions = &loaded.suggestions;
     let block = theme::panel(
         Line::from(vec![
-            Span::styled(" Suggestions ", theme::accent()),
-            Span::styled("free space with the fewest snapshots ", theme::muted()),
+            Span::styled(" Free space ", theme::accent()),
+            Span::styled(
+                "choose a size, get the fewest snapshots to delete ",
+                theme::muted(),
+            ),
         ]),
         true,
     );
@@ -29,7 +32,7 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
 
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
-        "Free at least:",
+        "How much space do you want to free?",
         Style::new().add_modifier(Modifier::BOLD),
     )));
     let input_text = pad_width(
@@ -38,7 +41,7 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     );
     lines.push(Line::from(Span::styled(input_text, theme::selected_row())));
     lines.push(Line::from(Span::styled(
-        "Units: B, K/KiB, M/MiB, G/GiB, T/TiB (binary, 1 KiB = 1024 B).",
+        "Examples: 500 MiB · 10 GiB · 2 TiB   (binary units: 1 GiB = 1024 MiB)",
         theme::muted(),
     )));
     if let Some(error) = &suggestions.parse_error {
@@ -49,18 +52,18 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     }
     let max_freeable = index.freed_bytes(index.snapshot_root_ids());
     lines.push(Line::from(vec![
-        Span::styled("Max freeable  ", theme::muted()),
+        Span::styled("Deleting all snapshots frees at most ", theme::muted()),
         Span::styled(format_bytes(max_freeable), theme::warn()),
-        Span::styled("  (deleting all snapshots)", theme::muted()),
+        Span::styled(".", theme::muted()),
     ]));
     lines.push(Line::raw(""));
 
     match &suggestions.outcome {
         None => {
             let message = if suggestions.input.trim().is_empty() {
-                "Type a target to see the fewest snapshots to free."
+                "Type a target size above — we'll pick the fewest snapshots to delete to free at least that much."
             } else {
-                "Keep typing a target (for example '10 GiB')…"
+                "Keep typing a target size (for example 10 GiB)…"
             };
             lines.push(Line::from(Span::styled(message, theme::muted())));
         }
@@ -81,34 +84,19 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             } else {
                 theme::warn()
             };
-            let base_spans = vec![
-                Span::styled("Frees ", theme::muted()),
-                Span::styled(format_bytes(suggestion.freed_bytes), theme::success()),
-                Span::styled(
-                    format!(
-                        "  ·  {} snapshot(s)  ·  {} logical snapshot(s)  ",
-                        suggestion.snapshot_root_ids.len(),
-                        logical.len()
-                    ),
-                    theme::muted(),
-                ),
-            ];
-            if suggestion.exact {
-                let mut spans = base_spans;
-                spans.push(Span::styled(" — exact", exact_style));
-                lines.push(Line::from(spans));
+            let snapshot_word = if logical.len() == 1 {
+                "snapshot"
             } else {
-                lines.push(Line::from(base_spans));
-                lines.push(Line::from(Span::styled(
-                    " — approximate — search budget exhausted ",
-                    exact_style,
-                )));
-            }
-            lines.push(Line::raw(""));
-            lines.push(Line::from(Span::styled(
-                "Suggested snapshots",
-                theme::muted(),
-            )));
+                "snapshots"
+            };
+            lines.push(Line::from(vec![
+                Span::styled("Delete ", theme::muted()),
+                Span::styled(
+                    format!("{} {snapshot_word}", logical.len()),
+                    Style::new().add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(" to free at least your target:", theme::muted()),
+            ]));
             for item in logical {
                 let selected_count = item
                     .roots
@@ -140,23 +128,41 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
                 ]));
             }
             lines.push(Line::raw(""));
+            let freed_line = Line::from(vec![
+                Span::styled("This frees ", theme::muted()),
+                Span::styled(format_bytes(suggestion.freed_bytes), theme::success()),
+                if suggestion.exact {
+                    Span::styled(" — exact", exact_style)
+                } else {
+                    Span::styled(" — approximate", exact_style)
+                },
+            ]);
+            lines.push(freed_line);
+            if !suggestion.exact {
+                lines.push(Line::from(Span::styled(
+                    "Note: approximate — search budget exhausted",
+                    theme::warn(),
+                )));
+            }
+            lines.push(Line::raw(""));
             lines.push(Line::from(Span::styled(
-                "Press y to apply this selection to the timeline.",
+                "Press y to apply: selects these snapshots on the Timeline (then d shows the delete command).",
                 theme::accent(),
             )));
         }
         Some(SuggestionOutcome::Unreachable { max_freeable_bytes }) => {
             lines.push(Line::from(Span::styled(
                 format!(
-                    "Target is unreachable: deleting all snapshots frees at most {}.",
+                    "Target is unreachable: deleting every snapshot would free only {}.",
                     format_bytes(*max_freeable_bytes)
                 ),
                 theme::warn(),
             )));
             lines.push(Line::raw(""));
-            lines.push(Line::from(
-                "Press t to set the target to the maximum freeable size and rerun.",
-            ));
+            lines.push(Line::from(format!(
+                "Press t to try the maximum ({}) instead.",
+                format_bytes(*max_freeable_bytes)
+            )));
         }
     }
 
@@ -195,10 +201,10 @@ mod tests {
     fn suggestions_empty_state_and_max_freeable() {
         let state = suggestions_state("", None);
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("Suggestions"));
-        assert!(text.contains("Free at least:"));
-        assert!(text.contains("Units: B, K/KiB"));
-        assert!(text.contains("Max freeable"));
+        assert!(text.contains("Free space"));
+        assert!(text.contains("How much space do you want to free?"));
+        assert!(text.contains("Examples: 500 MiB"));
+        assert!(text.contains("Deleting all snapshots frees at most"));
         assert!(text.contains("6.0 KiB"));
         assert!(text.contains("Type a target"));
     }
@@ -210,6 +216,7 @@ mod tests {
             press(&mut state, c);
         }
         let text = render_screen(&state, 80, 24);
+        assert!(text.contains("Delete 2 snapshots to free at least your target:"));
         assert!(text.contains("— exact"), "{text}");
         assert!(text.contains("Press y to apply"));
         assert!(text.contains("snapper/root"));
@@ -225,7 +232,7 @@ mod tests {
         let state = suggestions_state("6 KiB", Some(outcome));
         let text = render_screen(&state, 120, 30);
         assert!(text.contains("approximate — search budget exhausted"));
-        assert!(text.contains("2 logical snapshot(s)"));
+        assert!(text.contains("Delete 2 snapshots"));
     }
 
     #[test]
@@ -237,7 +244,7 @@ mod tests {
         let text = render_screen(&state, 80, 24);
         assert!(text.contains("Target is unreachable"));
         assert!(text.contains("6.0 KiB"));
-        assert!(text.contains("Press t to set the target"));
+        assert!(text.contains("Press t to try the maximum"));
     }
 
     #[test]
@@ -259,9 +266,9 @@ mod tests {
     fn suggestions_fit_minimum_size_and_center_on_wide() {
         let state = suggestions_state("10 GiB", None);
         let min = render_screen(&state, MIN_WIDTH, MIN_HEIGHT);
-        assert!(min.contains("Free at least:"));
-        assert!(min.contains("Max freeable"));
+        assert!(min.contains("How much space do you want to free?"));
+        assert!(min.contains("Deleting all snapshots frees at most"));
         let wide = render_screen(&state, 150, 45);
-        assert!(wide.contains("Free at least:"));
+        assert!(wide.contains("How much space do you want to free?"));
     }
 }
