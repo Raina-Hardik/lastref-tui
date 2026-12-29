@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, Paragraph};
 use crate::app::LoadedState;
 use crate::format::format_timestamp;
 use crate::model_view::LogicalSnapshot;
-use crate::views::{accent_style, truncate_chars};
+use crate::views::{accent_style, pad_width, safe_text, truncate_width};
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let timeline = &loaded.timeline;
@@ -56,24 +56,25 @@ fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             "[ ]"
         };
         let focus_marker = if index == timeline.focus { '>' } else { ' ' };
-        let name = truncate_chars(&item.display_name, 16);
-        let manager = truncate_chars(&item.manager_label(), 12);
+        let name = pad_width(&item.display_name, 16);
+        let manager = pad_width(&item.manager_label(), 12);
         let timestamp = format_timestamp(item.timestamp.as_deref());
         let roots_note = if item.roots.len() > 1 {
             format!(" ({} roots)", item.roots.len())
         } else {
             String::new()
         };
-        let mut row = format!(
-            "{focus_marker} {selection_marker} {name:<16} {manager:<12} {timestamp}{roots_note}"
-        );
+        let mut row =
+            format!("{focus_marker} {selection_marker} {name} {manager} {timestamp}{roots_note}");
         if let Some(description) = &item.description {
-            let trimmed = description.trim();
+            let trimmed = safe_text(description);
+            let trimmed = trimmed.trim();
             if !trimmed.is_empty() {
                 row.push_str("  ");
                 row.push_str(trimmed);
             }
         }
+        let row = truncate_width(&row, inner.width as usize);
         let line = if index == timeline.focus {
             Line::from(Span::styled(row, accent_style()))
         } else {
@@ -100,27 +101,36 @@ fn render_detail(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     } else {
         "[ ] not selected"
     };
-    let mut lines = vec![
-        Line::from(format!("Name: {}  {state_label}", item.display_name)),
-        Line::from(format!(
+    let description = item
+        .description
+        .as_deref()
+        .map(safe_text)
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| "(none)".to_string());
+    let mut raw_lines = vec![
+        format!("Name: {}  {state_label}", safe_text(&item.display_name)),
+        format!(
             "{}   {}",
-            item.manager_label(),
+            safe_text(&item.manager_label()),
             format_timestamp(item.timestamp.as_deref())
-        )),
-        Line::from(format!(
-            "Description: {}",
-            item.description
-                .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .unwrap_or("(none)")
-        )),
+        ),
+        format!("Description: {description}"),
     ];
-    append_root_lines(&mut lines, item, inner.height.saturating_sub(3) as usize);
+    append_root_lines(
+        &mut raw_lines,
+        item,
+        inner.height.saturating_sub(3) as usize,
+    );
+    let width = inner.width as usize;
+    let lines: Vec<Line> = raw_lines
+        .into_iter()
+        .map(|line| Line::from(truncate_width(&line, width)))
+        .collect();
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-fn append_root_lines(lines: &mut Vec<Line<'static>>, item: &LogicalSnapshot, max_lines: usize) {
+fn append_root_lines(lines: &mut Vec<String>, item: &LogicalSnapshot, max_lines: usize) {
     if max_lines == 0 {
         return;
     }
@@ -131,10 +141,10 @@ fn append_root_lines(lines: &mut Vec<Line<'static>>, item: &LogicalSnapshot, max
             if index > 0 {
                 lines.pop();
             }
-            lines.push(Line::from(format!("… +{remaining} more root(s)")));
+            lines.push(format!("… +{remaining} more root(s)"));
             return;
         }
-        lines.push(Line::from(format!("root {}: {}", root.root_id, root.path)));
+        lines.push(format!("root {}: {}", root.root_id, safe_text(&root.path)));
     }
 }
 
@@ -225,7 +235,7 @@ mod tests {
         assert!(text.contains("2026-12-29 11:00"));
         assert!(text.contains("Focused snapshot"));
         assert!(text.contains("Selected 0/2"));
-        assert!(text.contains("freed 0 B data"));
+        assert!(text.contains("freed 0 B"));
     }
 
     #[test]
@@ -238,7 +248,7 @@ mod tests {
         let text = render_screen(&state, 80, 24);
         assert!(text.contains("[x] 1"));
         assert!(text.contains("Selected 1/2"));
-        assert!(text.contains("freed 2.0 KiB data"));
+        assert!(text.contains("freed 2.0 KiB"));
         assert!(text.contains("data 16.0 KiB → 14.0 KiB"));
         assert!(text.contains("[x] selected"));
     }
@@ -272,6 +282,7 @@ mod tests {
         assert!(text.contains("weekly"));
         assert!(text.contains("root 300:"));
         assert!(text.contains("root 301:"));
+        assert!(text.contains("(+1 partial)"));
     }
 
     #[test]

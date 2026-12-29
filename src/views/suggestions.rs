@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::app::{LoadedState, SuggestionOutcome};
-use crate::format::format_bytes;
+use crate::format::{format_bytes, sanitize_text};
 use crate::model_view::LogicalSnapshot;
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
@@ -24,7 +24,7 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     lines.push(Line::raw(""));
     lines.push(Line::from("Target to free:"));
     lines.push(Line::from(Span::styled(
-        format!("> {}_", suggestions.input),
+        format!("> {}_", sanitize_text(&suggestions.input)),
         Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
     )));
     lines.push(Line::from(
@@ -32,7 +32,7 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     ));
     if let Some(error) = &suggestions.parse_error {
         lines.push(Line::from(Span::styled(
-            format!("! {error}"),
+            format!("! {}", sanitize_text(error)),
             Style::new().add_modifier(Modifier::BOLD),
         )));
     }
@@ -97,8 +97,8 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
                 };
                 lines.push(Line::from(format!(
                     "  - {} [{}]{}",
-                    item.display_name,
-                    item.manager_label(),
+                    sanitize_text(&item.display_name),
+                    sanitize_text(&item.manager_label()),
                     note
                 )));
             }

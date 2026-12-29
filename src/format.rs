@@ -2,6 +2,14 @@
 
 use std::fmt;
 
+/// Replace control characters (including escape sequences and line breaks)
+/// with spaces so untrusted index text is safe to render in a terminal.
+pub fn sanitize_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// Format a byte count using binary units (1 KiB = 1024 B).
 ///
 /// Byte counts below 1 KiB are printed exactly. Larger values use one decimal
@@ -41,11 +49,11 @@ pub fn format_timestamp(timestamp: Option<&str>) -> String {
             if trimmed.is_empty() {
                 return "unknown time".to_string();
             }
-            if trimmed.len() >= 16 {
-                let prefix = &trimmed[..16];
-                prefix.replacen('T', " ", 1)
+            if trimmed.chars().count() >= 16 {
+                let prefix: String = trimmed.chars().take(16).collect();
+                sanitize_text(&prefix.replacen('T', " ", 1))
             } else {
-                trimmed.to_string()
+                sanitize_text(trimmed)
             }
         }
     }
@@ -215,6 +223,21 @@ mod tests {
             "2026-12-29 11:30"
         );
         assert_eq!(format_timestamp(Some("short")), "short");
+        // Multi-byte timestamps must not panic on slicing.
+        assert_eq!(
+            format_timestamp(Some("日本語のタイムスタンプです")),
+            "日本語のタイムスタンプです"
+        );
+        // Control characters are sanitized.
+        let sanitized = format_timestamp(Some("2026-12-29T11:30:00Z\n\x1b[2J"));
+        assert!(!sanitized.contains('\n'));
+        assert!(!sanitized.contains('\x1b'));
+    }
+
+    #[test]
+    fn sanitize_text_replaces_controls() {
+        assert_eq!(sanitize_text("a\x1b[2Jb\nc\td"), "a [2Jb c d");
+        assert_eq!(sanitize_text("plain"), "plain");
     }
 
     #[test]

@@ -22,7 +22,7 @@ fn version_exits_zero_and_prints_version() {
     let output = binary().arg("--version").output().unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("lastref-tui 0.2.0"));
+    assert!(stdout.contains("lastref-tui 0.2.1"));
     assert!(output.stderr.is_empty());
 }
 
@@ -52,6 +52,22 @@ fn malformed_index_file_exits_nonzero_with_stderr() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("malformed index"));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn no_index_without_tty_exits_cleanly_with_error() {
+    let output = binary()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("error:"));
+    assert!(stderr.contains("terminal"));
     assert!(output.stdout.is_empty());
 }
 

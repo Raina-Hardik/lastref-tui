@@ -278,6 +278,35 @@ impl LoadedState {
         delete_commands(&self.index, &self.timeline.selection)
     }
 
+    /// Switch the detail root to the focused timeline snapshot when it has
+    /// detail records, unless the current root already belongs to that
+    /// snapshot.
+    pub fn sync_detail_to_focused_snapshot(&mut self) {
+        let focused_ids: Vec<u64> = self
+            .timeline
+            .focused()
+            .map(|item| item.roots.iter().map(|root| root.root_id).collect())
+            .unwrap_or_default();
+        if focused_ids.is_empty() {
+            return;
+        }
+        if self
+            .detail
+            .root_id
+            .is_some_and(|root_id| focused_ids.contains(&root_id))
+        {
+            return;
+        }
+        if let Some(root_id) = focused_ids.iter().copied().find(|root_id| {
+            self.detail
+                .roots
+                .iter()
+                .any(|info| info.root_id == *root_id)
+        }) {
+            self.detail.select_root(&self.index, Some(root_id));
+        }
+    }
+
     /// Pick a root for the detail view if none is selected.
     pub fn ensure_detail_selection(&mut self) {
         if self
@@ -548,10 +577,14 @@ impl AppState {
     }
 
     fn set_view(&mut self, view: View) -> Action {
+        let previous_view = self.loaded.as_ref().map(|loaded| loaded.view);
         if let Some(loaded) = &mut self.loaded {
             loaded.view = view;
             loaded.notice = None;
-            if view == View::Detail {
+            if view == View::Detail && previous_view != Some(View::Detail) {
+                if previous_view == Some(View::Timeline) {
+                    loaded.sync_detail_to_focused_snapshot();
+                }
                 loaded.ensure_detail_selection();
             }
         }
@@ -717,6 +750,7 @@ impl AppState {
             KeyCode::Backspace | KeyCode::Left => {
                 if let Some(parent) = parent_dir(&loaded.detail.dir) {
                     loaded.detail.dir = parent;
+                    loaded.detail.filter.clear();
                     loaded.detail.focus = 0;
                     loaded.detail.refresh_entries(&loaded.index);
                 }
@@ -798,7 +832,7 @@ impl AppState {
                 {
                     loaded.suggestions.input = max_freeable_bytes.to_string();
                     loaded.suggestions.parse_error = None;
-                    loaded.suggestions.outcome = None;
+                    run_suggestion(loaded);
                 } else {
                     loaded.suggestions.input.push('t');
                     loaded.suggestions.parse_error = None;
@@ -1371,11 +1405,17 @@ mod tests {
         // y does nothing on an unreachable outcome.
         state.handle_key(key(KeyCode::Char('y')));
         assert_eq!(state.loaded.as_ref().unwrap().view, View::Suggestions);
-        // t fills the target with the maximum.
+        // t fills the target with the maximum and reruns the optimizer.
         state.handle_key(key(KeyCode::Char('t')));
         let loaded = state.loaded.as_ref().unwrap();
         assert_eq!(loaded.suggestions.input, max_freeable_bytes.to_string());
-        assert!(loaded.suggestions.outcome.is_none());
+        match loaded.suggestions.outcome.as_ref().unwrap() {
+            SuggestionOutcome::Success(suggestion) => {
+                assert_eq!(suggestion.freed_bytes, max_freeable_bytes);
+                assert!(suggestion.exact);
+            }
+            other => panic!("expected success after t, got {other:?}"),
+        }
     }
 
     #[test]
@@ -1606,5 +1646,68 @@ mod tests {
         state.handle_key(key(KeyCode::Esc));
         state.handle_key(key(KeyCode::Char('q')));
         assert!(state.should_quit);
+    }
+
+    #[test]
+    fn entering_detail_from_timeline_follows_focused_snapshot() {
+        let mut state = timeline_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(257));
+        // User cycles to another root while staying in detail.
+        state.handle_key(key(KeyCode::Char(']')));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(258));
+        // Returning from timeline with the same focus retargets to the focused snapshot.
+        state.handle_key(key(KeyCode::Char('2')));
+        state.handle_key(key(KeyCode::Char('4')));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(257));
+        // Focusing snapshot 2 in timeline then opening detail selects root 258.
+        state.handle_key(key(KeyCode::Char('2')));
+        state.handle_key(key(KeyCode::Down));
+        state.handle_key(key(KeyCode::Char('4')));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(258));
+    }
+
+    #[test]
+    fn detail_entering_from_non_timeline_keeps_chosen_root() {
+        let mut state = timeline_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        state.handle_key(key(KeyCode::Char('[')));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(256));
+        state.handle_key(key(KeyCode::Char('1')));
+        state.handle_key(key(KeyCode::Char('4')));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(256));
+    }
+
+    #[test]
+    fn detail_going_up_clears_filter() {
+        let mut state = loaded_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        {
+            let loaded = state.loaded.as_mut().unwrap();
+            loaded.detail.select_root(&loaded.index, Some(256));
+            loaded.detail.dir = "/dir".to_string();
+            loaded.detail.filter = "other".to_string();
+            loaded.detail.refresh_entries(&loaded.index);
+        }
+        state.handle_key(key(KeyCode::Backspace));
+        let loaded = state.loaded.as_ref().unwrap();
+        assert_eq!(loaded.detail.dir, "");
+        assert_eq!(loaded.detail.filter, "");
+        assert_eq!(loaded.detail.entries.len(), 2);
+    }
+
+    #[test]
+    fn detail_filter_escape_clears_and_enter_keeps() {
+        let mut state = loaded_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        state.handle_key(key(KeyCode::Char('/')));
+        state.handle_key(key(KeyCode::Char('f')));
+        state.handle_key(key(KeyCode::Enter));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.filter, "f");
+        assert!(!state.loaded.as_ref().unwrap().detail.editing_filter);
+        state.handle_key(key(KeyCode::Char('/')));
+        state.handle_key(key(KeyCode::Esc));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.filter, "");
+        assert!(!state.loaded.as_ref().unwrap().detail.editing_filter);
     }
 }
