@@ -43,7 +43,7 @@ fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         ),
     ]);
     let block = theme::panel(title, true);
-    let inner = block.inner(area);
+    let inner = crate::views::pad_x(block.inner(area));
     frame.render_widget(block, area);
 
     let rows = inner.height as usize;
@@ -124,7 +124,7 @@ fn render_detail(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         return;
     };
     let block = theme::panel(theme::panel_title("Focused snapshot", true), true);
-    let inner = block.inner(area);
+    let inner = crate::views::pad_x(block.inner(area));
     frame.render_widget(block, area);
 
     let (state_label, state_style) = if item.is_fully_selected(&timeline.selection) {

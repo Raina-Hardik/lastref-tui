@@ -4,7 +4,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::widgets::{Block, BorderType, Paragraph, Widget};
 
 use crate::format::{format_bytes, format_percent};
 use crate::views::theme::colors_enabled;
@@ -22,6 +22,7 @@ pub(crate) struct TreemapItem {
 pub(crate) struct Treemap<'a> {
     pub items: &'a [TreemapItem],
     pub total: u64,
+    pub focus: Option<usize>,
 }
 
 /// Lay `weights` out into non-overlapping rectangles covering `area`.
@@ -119,10 +120,11 @@ impl Widget for Treemap<'_> {
         let rects = layout_treemap(area, &weights);
         let use_color = colors_enabled();
 
-        for (item, rect) in self.items.iter().zip(rects) {
+        for (index, (item, rect)) in self.items.iter().zip(rects).enumerate() {
             if rect.width == 0 || rect.height == 0 {
                 continue;
             }
+            let focused = self.focus == Some(index);
             let label_style = if use_color {
                 Style::new()
                     .fg(Color::Black)
@@ -145,28 +147,43 @@ impl Widget for Treemap<'_> {
             } else {
                 rect
             };
-            if text_area.width == 0 || text_area.height == 0 {
-                continue;
-            }
-            let width = text_area.width as usize;
-            let mut lines = vec![Line::from(Span::styled(
-                truncate_width(&item.label, width),
-                label_style,
-            ))];
-            if text_area.height >= 2 && width >= 5 {
-                let amount = format!(
-                    "{}  {}",
-                    format_bytes(item.bytes),
-                    format_percent(item.bytes, self.total)
-                );
-                lines.push(Line::from(Span::styled(
-                    truncate_width(&amount, width),
+            if text_area.width > 0 && text_area.height > 0 {
+                let width = text_area.width as usize;
+                let label = if focused {
+                    format!("▸ {}", item.label)
+                } else {
+                    item.label.clone()
+                };
+                let mut lines = vec![Line::from(Span::styled(
+                    truncate_width(&label, width),
                     label_style,
-                )));
+                ))];
+                if text_area.height >= 2 && width >= 5 {
+                    let amount = format!(
+                        "{}  {}",
+                        format_bytes(item.bytes),
+                        format_percent(item.bytes, self.total)
+                    );
+                    lines.push(Line::from(Span::styled(
+                        truncate_width(&amount, width),
+                        label_style,
+                    )));
+                }
+                Paragraph::new(lines)
+                    .style(label_style)
+                    .render(text_area, buf);
             }
-            Paragraph::new(lines)
-                .style(label_style)
-                .render(text_area, buf);
+            if focused && rect.width >= 4 && rect.height >= 3 {
+                let border_style = if use_color {
+                    Style::new().fg(Color::Black).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new().add_modifier(Modifier::BOLD)
+                };
+                Block::bordered()
+                    .border_type(BorderType::Double)
+                    .border_style(border_style)
+                    .render(rect, buf);
+            }
         }
     }
 }

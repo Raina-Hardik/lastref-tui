@@ -87,6 +87,224 @@ pub fn opening_buckets(index: &Index) -> OpeningBuckets {
     }
 }
 
+/// Opening-view buckets for interactive drill-down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BucketKind {
+    /// Data shared with or held by live roots.
+    Live,
+    /// Data exclusive to one snapshot.
+    OneSnapshot,
+    /// Data shared between two or more snapshots.
+    Shared,
+    /// Data the scan could not attribute.
+    Unexplained,
+}
+
+impl BucketKind {
+    /// Buckets in display/navigation order.
+    pub const ALL: [BucketKind; 4] = [
+        BucketKind::Live,
+        BucketKind::OneSnapshot,
+        BucketKind::Shared,
+        BucketKind::Unexplained,
+    ];
+
+    /// Full display label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Live => "Live data",
+            Self::OneSnapshot => "One snapshot",
+            Self::Shared => "Shared snapshots",
+            Self::Unexplained => "Unexplained",
+        }
+    }
+
+    /// Short treemap label.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Live => "Live",
+            Self::OneSnapshot => "One",
+            Self::Shared => "Shared",
+            Self::Unexplained => "Unexpl.",
+        }
+    }
+}
+
+/// One readable entry inside an opening-view bucket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BucketEntry {
+    /// Short headline for the entry row.
+    pub title: String,
+    /// Bytes attributed to this entry.
+    pub bytes: u64,
+    /// Read-screen detail lines.
+    pub details: Vec<String>,
+}
+
+struct OwnerInfo {
+    short: String,
+    detail: String,
+}
+
+fn owner_info(index: &Index) -> BTreeMap<u64, OwnerInfo> {
+    let mut info = BTreeMap::new();
+    for item in logical_snapshots(index) {
+        for root in &item.roots {
+            info.insert(
+                root.root_id,
+                OwnerInfo {
+                    short: item.display_name.clone(),
+                    detail: format!(
+                        "snapshot {} [{}] · root {} · {}",
+                        item.display_name,
+                        item.manager_label(),
+                        root.root_id,
+                        root.path
+                    ),
+                },
+            );
+        }
+    }
+    for live in &index.live_roots {
+        info.insert(
+            live.root_id,
+            OwnerInfo {
+                short: format!("live {}", live.path),
+                detail: format!("live root {} · {}", live.root_id, live.path),
+            },
+        );
+    }
+    info
+}
+
+fn owner_short(info: &BTreeMap<u64, OwnerInfo>, root_id: u64) -> String {
+    info.get(&root_id)
+        .map(|owner| owner.short.clone())
+        .unwrap_or_else(|| format!("root {root_id}"))
+}
+
+fn owner_detail(info: &BTreeMap<u64, OwnerInfo>, root_id: u64) -> String {
+    info.get(&root_id)
+        .map(|owner| owner.detail.clone())
+        .unwrap_or_else(|| format!("root {root_id}"))
+}
+
+/// Build the readable breakdown entries for one opening-view bucket.
+pub fn bucket_entries(index: &Index, kind: BucketKind) -> Vec<BucketEntry> {
+    let info = owner_info(index);
+    let snapshot_roots = index.snapshot_root_ids();
+    let live_roots: BTreeSet<u64> = index.live_roots.iter().map(|root| root.root_id).collect();
+    let mut entries = Vec::new();
+
+    match kind {
+        BucketKind::Live => {
+            for group in &index.groups {
+                if !group.owners.iter().any(|owner| live_roots.contains(owner)) {
+                    continue;
+                }
+                let title = group
+                    .owners
+                    .iter()
+                    .map(|root| owner_short(&info, *root))
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+                let mut details: Vec<String> = group
+                    .owners
+                    .iter()
+                    .map(|root| owner_detail(&info, *root))
+                    .collect();
+                details.push(format!(
+                    "{} held in this owner group; live data is never freed by deleting snapshots.",
+                    crate::format::format_bytes(group.bytes)
+                ));
+                entries.push(BucketEntry {
+                    title,
+                    bytes: group.bytes,
+                    details,
+                });
+            }
+        }
+        BucketKind::OneSnapshot => {
+            for group in &index.groups {
+                if group.owners.len() != 1 {
+                    continue;
+                }
+                let owner = group.owners[0];
+                if !snapshot_roots.contains(&owner) {
+                    continue;
+                }
+                entries.push(BucketEntry {
+                    title: owner_short(&info, owner),
+                    bytes: group.bytes,
+                    details: vec![
+                        owner_detail(&info, owner),
+                        format!(
+                            "{} of data is owned only by this snapshot.",
+                            crate::format::format_bytes(group.bytes)
+                        ),
+                    ],
+                });
+            }
+        }
+        BucketKind::Shared => {
+            for group in &index.groups {
+                if group.owners.len() < 2
+                    || !group
+                        .owners
+                        .iter()
+                        .all(|owner| snapshot_roots.contains(owner))
+                {
+                    continue;
+                }
+                let title = group
+                    .owners
+                    .iter()
+                    .map(|root| owner_short(&info, *root))
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+                let mut details: Vec<String> = group
+                    .owners
+                    .iter()
+                    .map(|root| owner_detail(&info, *root))
+                    .collect();
+                details.push(format!(
+                    "{} in this group is freed only when all of these snapshots are selected.",
+                    crate::format::format_bytes(group.bytes)
+                ));
+                entries.push(BucketEntry {
+                    title,
+                    bytes: group.bytes,
+                    details,
+                });
+            }
+        }
+        BucketKind::Unexplained => {
+            entries.push(BucketEntry {
+                title: "Unexplained data".to_string(),
+                bytes: index.totals.unexplained_data_bytes,
+                details: vec![
+                    "Data extent bytes the scan could not attribute to any owner group."
+                        .to_string(),
+                    "This data is never reported as freed by deleting snapshots.".to_string(),
+                    format!(
+                        "Metadata used: {} · System used: {}",
+                        crate::format::format_bytes(index.totals.metadata_used_bytes),
+                        crate::format::format_bytes(index.totals.system_used_bytes)
+                    ),
+                ],
+            });
+        }
+    }
+
+    entries.sort_by(|left, right| {
+        right
+            .bytes
+            .cmp(&left.bytes)
+            .then_with(|| left.title.cmp(&right.title))
+    });
+    entries
+}
+
 /// One root belonging to a logical snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotRoot {
@@ -898,6 +1116,46 @@ mod tests {
         assert_eq!(buckets.bucket_sum, 0);
         assert_eq!(buckets.data_used_bytes, 0);
         assert!(buckets.consistent);
+    }
+
+    #[test]
+    fn bucket_entries_break_down_each_bucket() {
+        let index = fixture();
+        let live = bucket_entries(&index, BucketKind::Live);
+        assert_eq!(live.len(), 2);
+        assert_eq!(live[0].bytes, 4096);
+        assert_eq!(live[0].title, "live / + 1");
+        assert!(live[0].details.iter().any(|line| line.contains("root 256")));
+        assert_eq!(live[1].bytes, 2048);
+        assert_eq!(live[1].title, "live /");
+
+        let one = bucket_entries(&index, BucketKind::OneSnapshot);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].title, "1");
+        assert_eq!(one[0].bytes, 2048);
+
+        let shared = bucket_entries(&index, BucketKind::Shared);
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared[0].title, "1 + 2");
+        assert_eq!(shared[0].bytes, 4096);
+        assert!(
+            shared[0]
+                .details
+                .iter()
+                .any(|line| line.contains("freed only"))
+        );
+
+        let unexplained = bucket_entries(&index, BucketKind::Unexplained);
+        assert_eq!(unexplained.len(), 1);
+        assert_eq!(unexplained[0].bytes, 4096);
+    }
+
+    #[test]
+    fn bucket_kinds_have_labels_and_order() {
+        assert_eq!(BucketKind::ALL.len(), 4);
+        assert_eq!(BucketKind::Live.label(), "Live data");
+        assert_eq!(BucketKind::Shared.short_label(), "Shared");
+        assert_eq!(BucketKind::Unexplained.label(), "Unexplained");
     }
 
     #[test]

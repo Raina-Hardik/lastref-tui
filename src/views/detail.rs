@@ -84,7 +84,7 @@ fn render_message_block(frame: &mut Frame, area: Rect, title: &str, lines: &[&st
 fn render_meta(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let detail = &loaded.detail;
     let block = theme::panel(theme::panel_title("Detail", true), true);
-    let inner = block.inner(area);
+    let inner = crate::views::pad_x(block.inner(area));
     frame.render_widget(block, area);
     let width = inner.width as usize;
 
@@ -121,22 +121,10 @@ fn render_meta(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     } else {
         safe_text(&detail.dir)
     };
-    let filter_line = if detail.editing_filter {
-        format!(
-            "Filter [editing; Enter done, Esc clear]: {}   Dir: {dir_display}",
-            safe_text(&detail.filter)
-        )
-    } else {
-        let filter_display = if detail.filter.is_empty() {
-            "(none)".to_string()
-        } else {
-            format!("\"{}\"", truncate_width(&detail.filter, 18))
-        };
-        format!(
-            "Dir: {dir_display}   Sort: {}   Filter: {filter_display}   [/] root  s sort",
-            detail.sort.label()
-        )
-    };
+    let filter_line = format!(
+        "Dir: {dir_display}   ·   Sort: {}   ·   [/] root   s sort",
+        detail.sort.label()
+    );
     let filter_line = Line::from(Span::styled(
         truncate_width(&filter_line, width),
         theme::muted(),
@@ -160,17 +148,16 @@ fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         ),
     ]);
     let block = theme::panel(title, true);
-    let inner = block.inner(area);
+    let inner = crate::views::pad_x(block.inner(area));
     frame.render_widget(block, area);
 
     if detail.entries.is_empty() {
-        let message = if detail.filter.trim().is_empty() {
-            "No files in this directory."
-        } else {
-            "No entries match the filter."
-        };
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(message, theme::muted()))).centered(),
+            Paragraph::new(Line::from(Span::styled(
+                "No files in this directory.",
+                theme::muted(),
+            )))
+            .centered(),
             inner,
         );
         return;
@@ -264,7 +251,7 @@ fn entry_line(entry: &DetailEntry, focused: bool, width: usize, wide: bool) -> L
 
 fn render_info(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let block = theme::panel(theme::panel_title("Focused entry", true), true);
-    let inner = block.inner(area);
+    let inner = crate::views::pad_x(block.inner(area));
     frame.render_widget(block, area);
 
     let Some(entry) = loaded.detail.focused_entry() else {
@@ -382,11 +369,10 @@ mod tests {
         let mut state = detail_state(index);
         assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(256));
         let loaded = state.loaded.as_mut().unwrap();
-        loaded.detail.dir = "/dir".to_string();
-        loaded.detail.filter = "nope".to_string();
+        loaded.detail.dir = "/missing".to_string();
         loaded.detail.refresh_entries(&loaded.index);
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("No entries match the filter"));
+        assert!(text.contains("No files in this directory"));
         assert!(text.contains("Focused entry"));
     }
 
