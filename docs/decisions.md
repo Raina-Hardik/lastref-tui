@@ -71,3 +71,32 @@
 - **Notices:** reload/open errors and informational messages use one row
   between the header and body, keeping the status line for live selection
   math.
+
+## 2026-12-29 — v0.2.0 detail view (T4)
+
+- **Data source:** detail view is descriptive and uses only core v0.5
+  `Index::files` (`FileDetail`) records from indexes scanned with `--detail`.
+  Freed-space math remains exclusively `Index::freed_bytes` /
+  `freed_metadata_bytes` over extent groups. Without detail records the view
+  shows a rescan hint and other views remain usable.
+- **Aggregation:** for the selected root and directory, immediate child
+  folders aggregate all files in their subtree (bytes/exclusive/shared summed
+  with saturation, file count recorded); immediate child files use the core
+  record directly. Because shared extents are recorded per referencing
+  file/root and hardlinks are separate file records, folder sums are
+  descriptive and can exceed extent-group totals; this is documented in the
+  focused-entry pane and help.
+- **Root selection:** entering detail prefers the focused timeline
+  snapshot's first root with detail records, then a live root with records,
+  then any root with records; `[`/`]` cycles roots and resets directory/filter.
+- **Navigation:** vertical list with `j/k`/arrows, `PgUp/PgDn`, `Home/End`;
+  `Enter` enters a folder; `Backspace`/`Left` goes to parent; `/` or `f`
+  enters filter editing (text-input mode captures digits/q; `Enter` keeps the
+  filter, `Esc` clears it); `s` cycles sort modes size → exclusive → shared →
+  path. Filter is a case-insensitive substring match on entry paths at the
+  current directory level.
+- **Performance:** entries are cached in `DetailState` and recomputed only
+  when root/directory/filter/sort changes (or on reload), not every frame.
+  Rendering only walks the visible window.
+- **Reload:** same-filesystem reload keeps the selected root/directory/filter/
+  sort when still valid; stale roots fall back to automatic selection.

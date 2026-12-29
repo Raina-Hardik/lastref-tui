@@ -9,8 +9,9 @@ use lastref_core::{Index, fewest_snapshots_to_free};
 
 use crate::format::parse_byte_target;
 use crate::model_view::{
-    LogicalSnapshot, delete_commands, invert_selection, logical_snapshots, set_all_selected,
-    toggle_logical,
+    DetailEntry, DetailEntryKind, DetailRootInfo, DetailSort, LogicalSnapshot, delete_commands,
+    detail_entries, detail_roots, invert_selection, logical_snapshots, parent_dir,
+    set_all_selected, toggle_logical,
 };
 use crate::source::{self, IndexSource};
 
@@ -43,6 +44,8 @@ pub enum View {
     Timeline,
     /// Target-size suggestions.
     Suggestions,
+    /// Per-file/folder detail view.
+    Detail,
 }
 
 impl View {
@@ -51,16 +54,18 @@ impl View {
         match self {
             Self::Opening => Self::Timeline,
             Self::Timeline => Self::Suggestions,
-            Self::Suggestions => Self::Opening,
+            Self::Suggestions => Self::Detail,
+            Self::Detail => Self::Opening,
         }
     }
 
     /// Cycle to the previous view.
     pub fn previous(self) -> Self {
         match self {
-            Self::Opening => Self::Suggestions,
+            Self::Opening => Self::Detail,
             Self::Timeline => Self::Opening,
             Self::Suggestions => Self::Timeline,
+            Self::Detail => Self::Suggestions,
         }
     }
 
@@ -70,6 +75,7 @@ impl View {
             Self::Opening => "why",
             Self::Timeline => "timeline",
             Self::Suggestions => "suggest",
+            Self::Detail => "detail",
         }
     }
 }
@@ -131,6 +137,109 @@ pub struct CommandModal {
     pub scroll: u16,
 }
 
+/// State for the per-file/folder detail view.
+#[derive(Debug, Clone)]
+pub struct DetailState {
+    /// Roots that have file detail records.
+    pub roots: Vec<DetailRootInfo>,
+    /// Selected root id.
+    pub root_id: Option<u64>,
+    /// Current directory prefix within the root (`""` for root).
+    pub dir: String,
+    /// Path filter substring.
+    pub filter: String,
+    /// True while the filter input is being edited.
+    pub editing_filter: bool,
+    /// Sort mode.
+    pub sort: DetailSort,
+    /// Focused entry index.
+    pub focus: usize,
+    /// Cached entries for the selected root/dir/filter/sort.
+    pub entries: Vec<DetailEntry>,
+}
+
+impl DetailState {
+    /// Build detail state for an index (no root selected until the view opens).
+    pub fn new(index: &Index) -> Self {
+        Self {
+            roots: detail_roots(index),
+            root_id: None,
+            dir: String::new(),
+            filter: String::new(),
+            editing_filter: false,
+            sort: DetailSort::SizeDesc,
+            focus: 0,
+            entries: Vec::new(),
+        }
+    }
+
+    /// Recompute root list and cached entries, dropping invalid selections.
+    pub fn refresh_roots(&mut self, index: &Index) {
+        self.roots = detail_roots(index);
+        if let Some(root_id) = self.root_id
+            && !self.roots.iter().any(|root| root.root_id == root_id)
+        {
+            self.root_id = None;
+            self.dir.clear();
+            self.filter.clear();
+            self.editing_filter = false;
+            self.focus = 0;
+        }
+        self.refresh_entries(index);
+    }
+
+    /// Recompute the cached entry list and clamp focus.
+    pub fn refresh_entries(&mut self, index: &Index) {
+        self.entries = match self.root_id {
+            Some(root_id) => detail_entries(index, root_id, &self.dir, &self.filter, self.sort),
+            None => Vec::new(),
+        };
+        let len = self.entries.len();
+        self.focus = if len == 0 { 0 } else { self.focus.min(len - 1) };
+    }
+
+    /// Select a root, resetting directory/filter/focus when it changes.
+    pub fn select_root(&mut self, index: &Index, root_id: Option<u64>) {
+        if self.root_id != root_id {
+            self.root_id = root_id;
+            self.dir.clear();
+            self.filter.clear();
+            self.editing_filter = false;
+            self.focus = 0;
+        }
+        self.refresh_entries(index);
+    }
+
+    /// Cycle root selection forward or backward.
+    pub fn cycle_root(&mut self, index: &Index, forward: bool) {
+        if self.roots.is_empty() {
+            return;
+        }
+        let current = self
+            .root_id
+            .and_then(|id| self.roots.iter().position(|root| root.root_id == id));
+        let next = match (current, forward) {
+            (None, true) => 0,
+            (None, false) => self.roots.len() - 1,
+            (Some(index), true) => (index + 1) % self.roots.len(),
+            (Some(index), false) => (index + self.roots.len() - 1) % self.roots.len(),
+        };
+        let root_id = self.roots[next].root_id;
+        self.select_root(index, Some(root_id));
+    }
+
+    /// Currently selected root metadata.
+    pub fn root_info(&self) -> Option<&DetailRootInfo> {
+        let root_id = self.root_id?;
+        self.roots.iter().find(|root| root.root_id == root_id)
+    }
+
+    /// Currently focused entry.
+    pub fn focused_entry(&self) -> Option<&DetailEntry> {
+        self.entries.get(self.focus)
+    }
+}
+
 /// State for a loaded index.
 #[derive(Debug, Clone)]
 pub struct LoadedState {
@@ -146,6 +255,8 @@ pub struct LoadedState {
     pub timeline: TimelineState,
     /// Suggestions input/result state.
     pub suggestions: SuggestionsState,
+    /// Detail view state and cached entries.
+    pub detail: DetailState,
     /// Read-only delete-command modal when open.
     pub command_modal: Option<CommandModal>,
 }
@@ -165,6 +276,46 @@ impl LoadedState {
     /// Generated read-only delete commands for the current selection.
     pub fn delete_commands(&self) -> crate::model_view::DeleteCommands {
         delete_commands(&self.index, &self.timeline.selection)
+    }
+
+    /// Pick a root for the detail view if none is selected.
+    pub fn ensure_detail_selection(&mut self) {
+        if self
+            .detail
+            .root_id
+            .is_some_and(|root_id| self.detail.roots.iter().any(|root| root.root_id == root_id))
+        {
+            return;
+        }
+        let preferred = self
+            .timeline
+            .focused()
+            .and_then(|item| {
+                item.roots.iter().find_map(|root| {
+                    self.detail
+                        .roots
+                        .iter()
+                        .any(|info| info.root_id == root.root_id)
+                        .then_some(root.root_id)
+                })
+            })
+            .or_else(|| {
+                self.index.live_roots.iter().find_map(|live| {
+                    self.detail
+                        .roots
+                        .iter()
+                        .any(|info| info.root_id == live.root_id)
+                        .then_some(live.root_id)
+                })
+            })
+            .or_else(|| self.detail.roots.first().map(|root| root.root_id));
+        match preferred {
+            Some(root_id) => self.detail.select_root(&self.index, Some(root_id)),
+            None => {
+                self.detail.root_id = None;
+                self.detail.entries.clear();
+            }
+        }
     }
 }
 
@@ -244,6 +395,7 @@ impl AppState {
     pub fn apply_loaded(&mut self, source: IndexSource, index: Index) {
         let next_roots = index.snapshot_root_ids();
         let mut timeline = TimelineState::new(&index);
+        let mut detail = DetailState::new(&index);
         let mut view = View::Opening;
         let mut suggestions = SuggestionsState::default();
 
@@ -261,6 +413,12 @@ impl AppState {
                 timeline.focus = old.timeline.focus.min(timeline.items.len() - 1);
             }
             suggestions.input = old.suggestions.input;
+            detail.root_id = old.detail.root_id;
+            detail.dir = old.detail.dir;
+            detail.filter = old.detail.filter;
+            detail.sort = old.detail.sort;
+            detail.focus = old.detail.focus;
+            detail.refresh_roots(&index);
         }
 
         if let IndexSource::Path(path) = &source {
@@ -277,6 +435,7 @@ impl AppState {
             view,
             timeline,
             suggestions,
+            detail,
             command_modal: None,
         });
         self.open = None;
@@ -331,6 +490,14 @@ impl AppState {
             return self.handle_modal_key(key);
         }
 
+        if self
+            .loaded
+            .as_ref()
+            .is_some_and(|loaded| loaded.view == View::Detail && loaded.detail.editing_filter)
+        {
+            return self.handle_detail_filter_key(key);
+        }
+
         let view = self.loaded.as_ref().map(|loaded| loaded.view);
         if view == Some(View::Suggestions) {
             return self.handle_suggestions_key(key);
@@ -356,6 +523,7 @@ impl AppState {
             KeyCode::Char('1') => return self.set_view(View::Opening),
             KeyCode::Char('2') => return self.set_view(View::Timeline),
             KeyCode::Char('3') => return self.set_view(View::Suggestions),
+            KeyCode::Char('4') => return self.set_view(View::Detail),
             KeyCode::Tab => {
                 let next = view.unwrap_or(View::Opening).next();
                 return self.set_view(next);
@@ -371,8 +539,10 @@ impl AppState {
             _ => {}
         }
 
-        if view == Some(View::Timeline) {
-            self.handle_timeline_key(key);
+        match view {
+            Some(View::Timeline) => self.handle_timeline_key(key),
+            Some(View::Detail) => self.handle_detail_key(key),
+            _ => {}
         }
         Action::None
     }
@@ -381,6 +551,9 @@ impl AppState {
         if let Some(loaded) = &mut self.loaded {
             loaded.view = view;
             loaded.notice = None;
+            if view == View::Detail {
+                loaded.ensure_detail_selection();
+            }
         }
         Action::None
     }
@@ -501,6 +674,93 @@ impl AppState {
                 if let Some(modal) = &mut loaded.command_modal {
                     modal.scroll = 0;
                 }
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn handle_detail_key(&mut self, key: KeyEvent) {
+        let Some(loaded) = &mut self.loaded else {
+            return;
+        };
+        let len = loaded.detail.entries.len();
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => {
+                loaded.detail.focus = loaded.detail.focus.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if len > 0 && loaded.detail.focus + 1 < len {
+                    loaded.detail.focus += 1;
+                }
+            }
+            KeyCode::PageUp => {
+                loaded.detail.focus = loaded.detail.focus.saturating_sub(10);
+            }
+            KeyCode::PageDown => {
+                if len > 0 {
+                    loaded.detail.focus = (loaded.detail.focus + 10).min(len - 1);
+                }
+            }
+            KeyCode::Home => loaded.detail.focus = 0,
+            KeyCode::End => loaded.detail.focus = len.saturating_sub(1),
+            KeyCode::Enter => {
+                if let Some(entry) = loaded.detail.entries.get(loaded.detail.focus).cloned()
+                    && matches!(entry.kind, DetailEntryKind::Folder { .. })
+                {
+                    loaded.detail.dir = entry.path;
+                    loaded.detail.filter.clear();
+                    loaded.detail.focus = 0;
+                    loaded.detail.refresh_entries(&loaded.index);
+                }
+            }
+            KeyCode::Backspace | KeyCode::Left => {
+                if let Some(parent) = parent_dir(&loaded.detail.dir) {
+                    loaded.detail.dir = parent;
+                    loaded.detail.focus = 0;
+                    loaded.detail.refresh_entries(&loaded.index);
+                }
+            }
+            KeyCode::Char('[') => loaded.detail.cycle_root(&loaded.index, false),
+            KeyCode::Char(']') => loaded.detail.cycle_root(&loaded.index, true),
+            KeyCode::Char('/') | KeyCode::Char('f') => {
+                loaded.detail.editing_filter = true;
+            }
+            KeyCode::Char('s') => {
+                loaded.detail.sort = loaded.detail.sort.next();
+                loaded.detail.focus = 0;
+                loaded.detail.refresh_entries(&loaded.index);
+            }
+            _ => return,
+        }
+        loaded.notice = None;
+    }
+
+    fn handle_detail_filter_key(&mut self, key: KeyEvent) -> Action {
+        let Some(loaded) = &mut self.loaded else {
+            return Action::None;
+        };
+        match key.code {
+            KeyCode::Enter => loaded.detail.editing_filter = false,
+            KeyCode::Esc => {
+                loaded.detail.editing_filter = false;
+                loaded.detail.filter.clear();
+                loaded.detail.focus = 0;
+                loaded.detail.refresh_entries(&loaded.index);
+            }
+            KeyCode::Backspace => {
+                loaded.detail.filter.pop();
+                loaded.detail.focus = 0;
+                loaded.detail.refresh_entries(&loaded.index);
+            }
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                loaded.detail.filter.push(c);
+                loaded.detail.focus = 0;
+                loaded.detail.refresh_entries(&loaded.index);
             }
             _ => {}
         }
@@ -890,11 +1150,13 @@ mod tests {
         state.handle_key(key(KeyCode::Char('3')));
         assert_eq!(state.loaded.as_ref().unwrap().view, View::Suggestions);
         state.handle_key(key(KeyCode::Tab));
-        assert_eq!(state.loaded.as_ref().unwrap().view, View::Opening);
+        assert_eq!(state.loaded.as_ref().unwrap().view, View::Detail);
         state.handle_key(key(KeyCode::BackTab));
         assert_eq!(state.loaded.as_ref().unwrap().view, View::Suggestions);
         state.handle_key(key(KeyCode::Esc));
         assert_eq!(state.loaded.as_ref().unwrap().view, View::Timeline);
+        state.handle_key(key(KeyCode::Char('4')));
+        assert_eq!(state.loaded.as_ref().unwrap().view, View::Detail);
         state.handle_key(key(KeyCode::Char('1')));
         assert_eq!(state.loaded.as_ref().unwrap().view, View::Opening);
     }
@@ -1124,6 +1386,225 @@ mod tests {
         assert_eq!(state.loaded.as_ref().unwrap().view, View::Timeline);
         state.handle_key(key(KeyCode::Char('3')));
         state.handle_key(key(KeyCode::Tab));
+        assert_eq!(state.loaded.as_ref().unwrap().view, View::Detail);
+        state.handle_key(key(KeyCode::Tab));
         assert_eq!(state.loaded.as_ref().unwrap().view, View::Opening);
+    }
+
+    #[test]
+    fn detail_view_picks_focused_snapshot_root_and_cycles_roots() {
+        let mut state = timeline_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert_eq!(loaded.view, View::Detail);
+            assert_eq!(loaded.detail.root_id, Some(257));
+            assert_eq!(loaded.detail.roots.len(), 3);
+            assert_eq!(loaded.detail.entries.len(), 1);
+            assert_eq!(loaded.detail.entries[0].path, "/file.bin");
+        }
+        state.handle_key(key(KeyCode::Char('[')));
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert_eq!(loaded.detail.root_id, Some(256));
+            assert_eq!(loaded.detail.entries.len(), 2);
+        }
+        state.handle_key(key(KeyCode::Char(']')));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(257));
+        state.handle_key(key(KeyCode::Char(']')));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(258));
+    }
+
+    #[test]
+    fn detail_folder_drilldown_and_up() {
+        let mut state = loaded_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        {
+            let loaded = state.loaded.as_mut().unwrap();
+            loaded.detail.select_root(&loaded.index, Some(256));
+            assert_eq!(
+                loaded
+                    .detail
+                    .entries
+                    .iter()
+                    .map(|e| e.path.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["/file.bin", "/dir"]
+            );
+        }
+        state.handle_key(key(KeyCode::End));
+        assert_eq!(state.loaded.as_ref().unwrap().detail.focus, 1);
+        state.handle_key(key(KeyCode::Enter));
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert_eq!(loaded.detail.dir, "/dir");
+            assert_eq!(loaded.detail.entries.len(), 1);
+            assert_eq!(loaded.detail.entries[0].path, "/dir/other.bin");
+        }
+        state.handle_key(key(KeyCode::Backspace));
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert_eq!(loaded.detail.dir, "");
+            assert_eq!(loaded.detail.entries.len(), 2);
+        }
+    }
+
+    #[test]
+    fn detail_root_cycle_resets_directory_and_filter() {
+        let mut state = loaded_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        {
+            let loaded = state.loaded.as_mut().unwrap();
+            loaded.detail.select_root(&loaded.index, Some(256));
+            loaded.detail.dir = "/dir".to_string();
+            loaded.detail.filter = "other".to_string();
+            loaded.detail.refresh_entries(&loaded.index);
+        }
+        assert_eq!(state.loaded.as_ref().unwrap().detail.entries.len(), 1);
+        state.handle_key(key(KeyCode::Char('[')));
+        let loaded = state.loaded.as_ref().unwrap();
+        assert_eq!(loaded.detail.dir, "");
+        assert_eq!(loaded.detail.filter, "");
+        assert_eq!(loaded.detail.focus, 0);
+    }
+
+    #[test]
+    fn detail_filter_editing_captures_text_and_digits() {
+        let mut state = loaded_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        {
+            let loaded = state.loaded.as_mut().unwrap();
+            loaded.detail.select_root(&loaded.index, Some(256));
+        }
+        state.handle_key(key(KeyCode::Char('/')));
+        assert!(state.loaded.as_ref().unwrap().detail.editing_filter);
+        for c in "DIR".chars() {
+            state.handle_key(key(KeyCode::Char(c)));
+        }
+        // Digits and q are typed into the filter, not treated as view/quit keys.
+        state.handle_key(key(KeyCode::Char('1')));
+        state.handle_key(key(KeyCode::Char('q')));
+        assert!(!state.should_quit);
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert_eq!(loaded.view, View::Detail);
+            assert_eq!(loaded.detail.filter, "DIR1q");
+        }
+        state.handle_key(key(KeyCode::Backspace));
+        state.handle_key(key(KeyCode::Backspace));
+        state.handle_key(key(KeyCode::Backspace));
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert_eq!(loaded.detail.filter, "DI");
+            assert_eq!(loaded.detail.entries.len(), 1);
+        }
+        // Enter finishes editing and keeps the filter.
+        state.handle_key(key(KeyCode::Enter));
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert!(!loaded.detail.editing_filter);
+            assert_eq!(loaded.detail.filter, "DI");
+            assert_eq!(loaded.detail.entries[0].path, "/dir");
+        }
+        // Re-enter editing and Esc clears the filter.
+        state.handle_key(key(KeyCode::Char('/')));
+        state.handle_key(key(KeyCode::Esc));
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert!(!loaded.detail.editing_filter);
+            assert_eq!(loaded.detail.filter, "");
+            assert_eq!(loaded.detail.entries.len(), 2);
+        }
+    }
+
+    #[test]
+    fn detail_sort_key_cycles_order() {
+        let mut state = loaded_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        {
+            let loaded = state.loaded.as_mut().unwrap();
+            loaded.detail.select_root(&loaded.index, Some(256));
+            assert_eq!(loaded.detail.sort, DetailSort::SizeDesc);
+            assert_eq!(loaded.detail.entries[0].path, "/file.bin");
+        }
+        state.handle_key(key(KeyCode::Char('s')));
+        assert_eq!(
+            state.loaded.as_ref().unwrap().detail.sort,
+            DetailSort::ExclusiveDesc
+        );
+        state.handle_key(key(KeyCode::Char('s')));
+        assert_eq!(
+            state.loaded.as_ref().unwrap().detail.sort,
+            DetailSort::SharedDesc
+        );
+        state.handle_key(key(KeyCode::Char('s')));
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert_eq!(loaded.detail.sort, DetailSort::PathAsc);
+            assert_eq!(loaded.detail.entries[0].path, "/dir");
+        }
+        state.handle_key(key(KeyCode::Char('s')));
+        assert_eq!(
+            state.loaded.as_ref().unwrap().detail.sort,
+            DetailSort::SizeDesc
+        );
+    }
+
+    #[test]
+    fn detail_missing_records_keeps_views_usable() {
+        let mut index = fixture();
+        index.files.clear();
+        let mut state = AppState::loaded(IndexSource::Stdin, index, Vec::new(), None);
+        state.handle_key(key(KeyCode::Char('4')));
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert_eq!(loaded.view, View::Detail);
+            assert!(loaded.detail.root_id.is_none());
+            assert!(loaded.detail.entries.is_empty());
+        }
+        state.handle_key(key(KeyCode::Char('s')));
+        state.handle_key(key(KeyCode::Char('/')));
+        state.handle_key(key(KeyCode::Esc));
+        state.handle_key(key(KeyCode::Char('2')));
+        assert_eq!(state.loaded.as_ref().unwrap().view, View::Timeline);
+    }
+
+    #[test]
+    fn detail_state_survives_same_filesystem_reload() {
+        let mut state = loaded_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('4')));
+        {
+            let loaded = state.loaded.as_mut().unwrap();
+            loaded.detail.select_root(&loaded.index, Some(256));
+            loaded.detail.dir = "/dir".to_string();
+            loaded.detail.filter = "other".to_string();
+            loaded.detail.sort = DetailSort::PathAsc;
+            loaded.detail.refresh_entries(&loaded.index);
+        }
+        let index = fixture();
+        state.apply_loaded(IndexSource::Stdin, index);
+        {
+            let loaded = state.loaded.as_ref().unwrap();
+            assert_eq!(loaded.detail.root_id, Some(256));
+            assert_eq!(loaded.detail.dir, "/dir");
+            assert_eq!(loaded.detail.filter, "other");
+            assert_eq!(loaded.detail.sort, DetailSort::PathAsc);
+            assert_eq!(loaded.detail.entries.len(), 1);
+        }
+    }
+
+    #[test]
+    fn detail_command_modal_and_global_keys_still_work() {
+        let mut state = timeline_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char(' ')));
+        state.handle_key(key(KeyCode::Char('4')));
+        state.handle_key(key(KeyCode::Char('d')));
+        assert!(state.loaded.as_ref().unwrap().command_modal.is_some());
+        state.handle_key(key(KeyCode::Esc));
+        state.handle_key(key(KeyCode::Char('?')));
+        assert!(state.help_open);
+        state.handle_key(key(KeyCode::Esc));
+        state.handle_key(key(KeyCode::Char('q')));
+        assert!(state.should_quit);
     }
 }

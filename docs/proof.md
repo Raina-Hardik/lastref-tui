@@ -1,14 +1,15 @@
 # Proof notes
 
-Validation performed on the v0.1.0 TUI in addition to the automated test
-suite (`mise run check`).
+Validation performed on the v0.1.0–v0.2.0 TUI in addition to the automated
+test suite (`mise run check`).
 
 ## Automated checks
 
 - Unit tests cover format/parse helpers, opening buckets, logical snapshot
   grouping/sorting, selection operations, delete commands, suggestions state,
-  and `TestBackend` rendering of every view/modal/empty/error/stale state at
-  80×24, 120×40, 60×16 (minimum), and 40×10 (too-small message).
+  detail aggregation/sorting/filtering/hardlinks, and `TestBackend` rendering
+  of every view/modal/empty/error/stale state at 80×24, 120×40, 60×16
+  (minimum), and 40×10 (too-small message).
 - CLI integration tests cover `--help`, `--version`, missing/malformed paths,
   and malformed `-` stdin input without entering the alternate screen.
 - Fixtures: Snapper v2 (`tests/fixtures/snapper-v2.jsonl`, with file detail)
@@ -40,21 +41,40 @@ verified terminal output/exit behavior:
   and transition.
 - `q`, `Ctrl-C`, and `Esc` on the open prompt exit 0 and emit the terminal
   restore sequence (`leave alternate screen`/show cursor).
-- 13/13 smoke checks passed; `mise run check` green.
+- 13/13 smoke checks passed. A follow-up SMOKE run exercised detail-view key
+  handling (enter view, cycle root, folder enter/up, filter edit, sort cycle,
+  quit) and exited 0 with terminal restore.
+- `mise run check` green.
+
+## Detail view expectations (`snapper-v2.jsonl`)
+
+The fixture includes `--detail`-style file records:
+
+- root 256 (live `/`): `/file.bin` 8192 B (4096 exclusive + 4096 shared),
+  `/dir/other.bin` 2048 B exclusive → 2 files, 10240 B total.
+- root 257 (`1 [snapper/root]`): `/file.bin` 8192 B (all shared).
+- root 258 (`2 [snapper/root]`): `/snap-only.txt` 1024 B exclusive.
+- Entering detail from the timeline with focus on snapshot 1 selects root 257;
+  `[`/`]` cycles roots; selecting root 256 shows `/file.bin` and folder `/dir`
+  (2048 B, 1 file) sorted by size, with path sort putting `/dir` first.
 
 ## Performance sanity
 
-Synthetic index with 150 snapshots and 500 owner groups, 120×40 terminal, debug
-build: a full `TestBackend` render plus selection freed-space computation took
-about **6.8 ms**. The event loop only redraws after input events, not on a
-timer.
+- Timeline/status: synthetic index with 150 snapshots and 500 owner groups,
+  120×40 terminal, debug build: a full `TestBackend` render plus selection
+  freed-space computation took about **6.8 ms**.
+- Detail: 4000 files across 50 top-level folders, debug build: initial
+  aggregation took about **1.6 ms** and a 120×40 render about **4.4 ms**;
+  entries are cached and recomputed only on root/dir/filter/sort changes.
+- The event loop only redraws after input events, not on a timer.
 
-## Known limits (v0.1.0)
+## Known limits (v0.2.0)
 
 - Timeshift commands are shown only for fully selected logical snapshots;
   partial selections show a warning and rely on the manual subvolume fallback
   so the suggested command matches the selected roots.
 - Approximate optimizer results are rendered distinctly; with the default
   search budget, normal home-sized indexes finish exactly.
-- Per-file/folder detail view is deferred to v0.2.0 (`FileDetail` records from
-  `lastref scan --detail`).
+- Detail view aggregates per-file records descriptively; shared extents and
+  hardlinks are counted per referencing file/path, so per-folder sums are not
+  a freed-space prediction.
