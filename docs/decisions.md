@@ -211,6 +211,16 @@
 - This is the core optimizer in the UI: it chooses the fewest snapshots whose
   deletion frees at least the requested target using shared-extent accounting.
 
+## 2026-12-29 — Screenshots and bucket label polish (v0.4.3)
+
+- Added README screenshots generated deterministically from the actual TUI
+  render buffer (TestBackend buffer → styled SVG → PNG with JetBrains Mono
+  Nerd Font) against a realistic demo index, covering Why/treemap, a bucket
+  walkthrough, Timeline selection, Free space, and Detail.
+- Bucket entries now prefix snapshot names (`snap 1`, `snap 2 + snap 3`)
+  alongside `live /` so lists are readable at a glance rather than looking
+  like arithmetic.
+
 ## 2026-12-29 — Lenient KB/MB/GB/TB units (v0.4.2)
 
 - Users type `3kb` far more naturally than `3kib`. All suffixes `K/KB/KiB`,
