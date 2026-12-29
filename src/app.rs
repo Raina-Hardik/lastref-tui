@@ -1436,7 +1436,7 @@ mod tests {
     fn suggestions_parse_error_is_inline() {
         let mut state = loaded_state(IndexSource::Stdin);
         state.handle_key(key(KeyCode::Char('3')));
-        for c in "10 GB".chars() {
+        for c in "10 XB".chars() {
             state.handle_key(key(KeyCode::Char(c)));
         }
         state.handle_key(key(KeyCode::Enter));
@@ -1447,7 +1447,7 @@ mod tests {
                 .parse_error
                 .as_deref()
                 .unwrap()
-                .contains("ambiguous")
+                .contains("unknown unit")
         );
     }
 

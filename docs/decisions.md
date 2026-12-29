@@ -210,3 +210,11 @@
   partially selected.
 - This is the core optimizer in the UI: it chooses the fewest snapshots whose
   deletion frees at least the requested target using shared-extent accounting.
+
+## 2026-12-29 — Lenient KB/MB/GB/TB units (v0.4.2)
+
+- Users type `3kb` far more naturally than `3kib`. All suffixes `K/KB/KiB`,
+  `M/MB/MiB`, `G/GB/GiB`, `T/TB/TiB` are now accepted case-insensitively and
+  treated as binary (1 KB = 1 KiB = 1024 B). The example placeholder uses
+  `500 MB / 10 GB / 2 TB` and help documents that they are binary. Only truly
+  unknown suffixes are rejected.
