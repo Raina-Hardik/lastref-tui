@@ -153,7 +153,7 @@ fn owner_info(index: &Index) -> BTreeMap<u64, OwnerInfo> {
             info.insert(
                 root.root_id,
                 OwnerInfo {
-                    short: item.display_name.clone(),
+                    short: format!("snap {}", item.display_name),
                     detail: format!(
                         "snapshot {} [{}] · root {} · {}",
                         item.display_name,
@@ -1124,19 +1124,19 @@ mod tests {
         let live = bucket_entries(&index, BucketKind::Live);
         assert_eq!(live.len(), 2);
         assert_eq!(live[0].bytes, 4096);
-        assert_eq!(live[0].title, "live / + 1");
+        assert_eq!(live[0].title, "live / + snap 1");
         assert!(live[0].details.iter().any(|line| line.contains("root 256")));
         assert_eq!(live[1].bytes, 2048);
         assert_eq!(live[1].title, "live /");
 
         let one = bucket_entries(&index, BucketKind::OneSnapshot);
         assert_eq!(one.len(), 1);
-        assert_eq!(one[0].title, "1");
+        assert_eq!(one[0].title, "snap 1");
         assert_eq!(one[0].bytes, 2048);
 
         let shared = bucket_entries(&index, BucketKind::Shared);
         assert_eq!(shared.len(), 1);
-        assert_eq!(shared[0].title, "1 + 2");
+        assert_eq!(shared[0].title, "snap 1 + snap 2");
         assert_eq!(shared[0].bytes, 4096);
         assert!(
             shared[0]

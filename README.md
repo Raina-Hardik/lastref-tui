@@ -7,6 +7,18 @@ selection of snapshots would free. It reads a scan index produced by
 lastref-core, so the scanner can run as root on the machine holding the disk
 while the UI runs unprivileged locally or over SSH.
 
+## Screenshots
+
+![Why is this disk full?](docs/screenshots/why.png)
+
+| Timeline | Walk into a bucket |
+| --- | --- |
+| ![Timeline with selected snapshots](docs/screenshots/timeline.png) | ![Shared snapshots bucket](docs/screenshots/bucket.png) |
+
+| Free space | Detail |
+| --- | --- |
+| ![Free space target and suggestion](docs/screenshots/free-space.png) | ![File and folder detail](docs/screenshots/detail.png) |
+
 ## Scope
 
 - Opening view splits used space into live files, data held by one snapshot,
@@ -21,10 +33,12 @@ while the UI runs unprivileged locally or over SSH.
 
 ## Status
 
-v0.4.2: lenient size units — `3kb`, `3KB`, `3KiB`, `3k` all work and mean
-binary KiB (1 KB = 1 KiB = 1024 B); examples use common `MB/GB/TB` spelling.
-v0.4.1 clarified the “Free space” screen — renamed tab and plain-language flow
-for choosing a target size and seeing the fewest snapshots to delete. v0.4.0
+v0.4.3: README screenshots, clearer bucket entry labels (`snap 1`, `live /`),
+and a shorter Free space apply hint that fits on one line. v0.4.2 added
+lenient size units — `3kb`, `3KB`, `3KiB`, `3k` all work and mean binary KiB
+(1 KB = 1 KiB = 1024 B); examples use common `MB/GB/TB` spelling. v0.4.1
+clarified the “Free space” screen — renamed tab and plain-language flow for
+choosing a target size and seeing the fewest snapshots to delete. v0.4.0
 brought the simpler, spacious UI: full-width dashboard with small margins and
 inner padding, centered status/key-hint footer, interactive disk-usage
 treemap you can walk with arrows and open with Enter to read bucket and entry
@@ -105,9 +119,12 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
   language: “How much space do you want to free?”, example units, “Delete
   these N snapshots to free X”, and explicit next step (`y` selects them on
   the Timeline, then `d` shows the delete command).
-- **v0.4.2** (this release) — accepts common `KB/MB/GB/TB` spellings as
-  binary units alongside `KiB/MiB/GiB/TiB` and short `K/M/G/T`; only unknown
-  unit suffixes are rejected.
+- **v0.4.2** — accepts common `KB/MB/GB/TB` spellings as binary units
+  alongside `KiB/MiB/GiB/TiB` and short `K/M/G/T`; only unknown unit suffixes
+  are rejected.
+- **v0.4.3** (this release) — README screenshots for all four views plus
+  bucket walkthrough, clearer bucket entry names (`snap N`), and wrapped/fit
+  Free space apply hint.
 - **Later (candidates)** — timeline search, snapshot comparison, OSC52 copy,
   saved selections.
 

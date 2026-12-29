@@ -146,7 +146,7 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             }
             lines.push(Line::raw(""));
             lines.push(Line::from(Span::styled(
-                "Press y to apply: selects these snapshots on the Timeline (then d shows the delete command).",
+                "Press y to apply to the Timeline (then d shows the delete command).",
                 theme::accent(),
             )));
         }
