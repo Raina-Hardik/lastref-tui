@@ -141,3 +141,33 @@
 - **First-run diagnosis:** a bare `cargo run` shows this open prompt; it is not
   the main timeline yet. Load an index with
   `cargo run -- tests/fixtures/snapper-v2.jsonl` or Enter on the recent path.
+
+## 2026-12-29 — Impala/diskonaut-style UI redesign (v0.3.0)
+
+- **Centered responsive shell:** loaded views render inside a dashboard area
+  capped at 132×60 and centered horizontally/vertically, so large terminals no
+  longer show a tiny block anchored at the top-left. Header tabs and metadata
+  collapse from one row to two when needed; footers use key chips that drop
+  trailing lower-priority hints when narrow.
+- **Theme:** rounded panels and active tabs, cyan accents, green success,
+  yellow warnings, red errors, muted metadata, selected/focused rows with a
+  cyan background (reverse fallback), and `NO_COLOR` support that keeps
+  symbols/labels meaningful without color.
+- **Opening view:** proportional slice-and-dice treemap of the four buckets
+  (colored blocks with labels/amounts) beside a summary panel with headline
+  totals, legend rows, metadata/system stats, and stale/inconsistency warnings.
+- **Timeline & detail:** side-by-side responsive list + focused card views
+  instead of a detail pane pinned to the bottom of tall terminals. Focused
+  rows are highlighted; marker colors show unchecked/selected/partial state;
+  detail list supports compact versus wide column layouts.
+- **Suggestions:** centered card sized to its content; live optimizer preview
+  updates as the target becomes valid while typing (incomplete input stays
+  quiet until Enter reports the parse error); result counts and exact or
+  approximate badges are color-coded.
+- **Open prompt, help, delete modal:** all centered rounded popups over the
+  current screen. The open prompt uses a highlighted input line and selectable
+  recent rows; help is sectioned; the delete modal uses warn title/footer,
+  command `$` prompts, colored section headings, and fixed key hints.
+- **Reactive behavior:** layouts reflow on resize, suggestions update live,
+  detail filters/sorts recompute on every keystroke, and selection/status math
+  updates immediately via core `Index::freed_bytes`.

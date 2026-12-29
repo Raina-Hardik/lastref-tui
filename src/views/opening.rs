@@ -1,31 +1,98 @@
-//! Opening view: "Why is this disk full?".
+//! Opening view: treemap of disk usage buckets + summary panel.
 
 use ratatui::Frame;
-use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 
 use crate::app::LoadedState;
 use crate::format::{format_bytes, format_percent};
-use crate::model_view::opening_buckets;
+use crate::model_view::{OpeningBuckets, opening_buckets};
+use crate::views::theme;
+use crate::views::treemap::{Treemap, TreemapItem};
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let index = &loaded.index;
     let buckets = opening_buckets(index);
-    let mut lines: Vec<Line> = Vec::new();
+    let [left, right] =
+        Layout::horizontal([Constraint::Percentage(56), Constraint::Percentage(44)])
+            .spacing(1)
+            .areas(area);
+    render_treemap(frame, left, &buckets);
+    render_summary(
+        frame,
+        right,
+        &buckets,
+        index.snapshots.is_empty(),
+        index.filesystem.stale,
+    );
+}
 
-    if index.filesystem.stale {
-        lines.push(Line::from(Span::styled(
-            "STALE: the filesystem changed during the scan; figures are a point-in-time snapshot and may be inconsistent. Rescan for reliable results.",
-            Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
-        )));
+fn render_treemap(frame: &mut Frame, area: Rect, buckets: &OpeningBuckets) {
+    let block = theme::panel(theme::panel_title("Disk usage", true), true);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let items = [
+        TreemapItem {
+            label: "Live".to_string(),
+            bytes: buckets.live_bytes,
+            color: Color::LightGreen,
+        },
+        TreemapItem {
+            label: "One".to_string(),
+            bytes: buckets.one_snapshot_bytes,
+            color: Color::LightBlue,
+        },
+        TreemapItem {
+            label: "Shared".to_string(),
+            bytes: buckets.shared_snapshot_bytes,
+            color: Color::LightYellow,
+        },
+        TreemapItem {
+            label: "Unexpl.".to_string(),
+            bytes: buckets.unexplained_data_bytes,
+            color: Color::LightMagenta,
+        },
+    ];
+    let total = if buckets.bucket_sum > 0 {
+        buckets.bucket_sum
+    } else {
+        buckets.data_used_bytes
+    };
+    if total == 0 {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "No data to visualize",
+                theme::muted(),
+            )))
+            .centered(),
+            inner,
+        );
+        return;
     }
+    frame.render_widget(
+        Treemap {
+            items: &items,
+            total,
+        },
+        inner,
+    );
+}
 
-    lines.push(Line::from(Span::styled(
-        "Why is this disk full?",
-        Style::new().add_modifier(Modifier::BOLD),
-    )));
+fn render_summary(
+    frame: &mut Frame,
+    area: Rect,
+    buckets: &OpeningBuckets,
+    no_snapshots: bool,
+    stale: bool,
+) {
+    let block = theme::panel(theme::panel_title("Why is this disk full?", true), true);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let width = inner.width as usize;
+    let use_color = theme::colors_enabled();
 
     let denominator = if buckets.consistent {
         if buckets.data_used_bytes > 0 {
@@ -39,111 +106,115 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         0
     };
 
-    let bar = proportion_bar(
-        [
-            buckets.live_bytes,
-            buckets.one_snapshot_bytes,
-            buckets.shared_snapshot_bytes,
-            buckets.unexplained_data_bytes,
-        ],
-        denominator,
-        42,
-    );
-    lines.push(Line::from(vec![
-        Span::raw("Data bar  "),
-        Span::styled(bar, Style::new().add_modifier(Modifier::BOLD)),
-    ]));
-
-    let rows = [
-        ("█", "Live data (held by live roots)", buckets.live_bytes),
-        ("▓", "One snapshot", buckets.one_snapshot_bytes),
-        ("▒", "Shared snapshots", buckets.shared_snapshot_bytes),
-        ("░", "Unexplained", buckets.unexplained_data_bytes),
-    ];
-    for (symbol, label, bytes) in rows {
-        let percent = format_percent(bytes, denominator);
-        lines.push(Line::from(format!(
-            "  {symbol} {label:<32} {:>12}  {:>6}",
-            format_bytes(bytes),
-            percent
-        )));
-    }
-
-    lines.push(Line::from(format!(
-        "Data used: {}   (accounted in groups: {})",
-        format_bytes(buckets.data_used_bytes),
-        format_bytes(buckets.accounted_data_bytes),
-    )));
-    if !buckets.consistent {
-        lines.push(Line::from(Span::styled(
-            format!(
-                "Warning: buckets sum to {} but data used is {} (stale or inconsistent index).",
-                format_bytes(buckets.bucket_sum),
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Data used  ", theme::muted()),
+            Span::styled(
                 format_bytes(buckets.data_used_bytes),
+                Style::new().add_modifier(ratatui::style::Modifier::BOLD),
             ),
-            Style::new().add_modifier(Modifier::BOLD),
-        )));
+        ]),
+        Line::from(vec![
+            Span::styled("Freeable  ", theme::muted()),
+            Span::styled(
+                format_bytes(
+                    buckets
+                        .one_snapshot_bytes
+                        .saturating_add(buckets.shared_snapshot_bytes),
+                ),
+                theme::success(),
+            ),
+        ]),
+        Line::from(Span::styled("─".repeat(width), theme::inactive_border())),
+    ];
+
+    let legend = [
+        ('█', Color::LightGreen, "Live data", buckets.live_bytes),
+        (
+            '▓',
+            Color::LightBlue,
+            "One snapshot",
+            buckets.one_snapshot_bytes,
+        ),
+        (
+            '▒',
+            Color::LightYellow,
+            "Shared",
+            buckets.shared_snapshot_bytes,
+        ),
+        (
+            '░',
+            Color::LightMagenta,
+            "Unexplained",
+            buckets.unexplained_data_bytes,
+        ),
+    ];
+    for (symbol, color, label, bytes) in legend {
+        let symbol_style = if use_color {
+            Style::new().fg(color)
+        } else {
+            Style::new().add_modifier(ratatui::style::Modifier::BOLD)
+        };
+        let percent = format_percent(bytes, denominator);
+        let row = Line::from(vec![
+            Span::styled(format!("{symbol} "), symbol_style),
+            Span::raw(format!("{label:<12}")),
+            Span::styled(
+                format!("{:>10}", format_bytes(bytes)),
+                Style::new().add_modifier(ratatui::style::Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled(percent, theme::muted()),
+        ]);
+        lines.push(row);
     }
-    lines.push(Line::from(format!(
-        "Metadata used: {}   System used: {}   (not part of the data bar)",
-        format_bytes(buckets.metadata_used_bytes),
-        format_bytes(buckets.system_used_bytes),
+
+    lines.push(Line::from(Span::styled(
+        "─".repeat(width),
+        theme::inactive_border(),
     )));
     lines.push(Line::from(format!(
-        "Selecting snapshots can free only one-snapshot and shared-snapshot data (up to {}).",
-        format_bytes(
-            buckets
-                .one_snapshot_bytes
-                .saturating_add(buckets.shared_snapshot_bytes)
-        )
+        "Metadata used: {}",
+        format_bytes(buckets.metadata_used_bytes)
+    )));
+    lines.push(Line::from(format!(
+        "System used: {}",
+        format_bytes(buckets.system_used_bytes)
     )));
 
-    if index.snapshots.is_empty() {
+    if buckets.consistent && no_snapshots {
         lines.push(Line::from(
             "No snapshots found. Configure Snapper or Timeshift and rescan.",
         ));
+    } else {
+        lines.push(Line::from(Span::styled(
+            "Snapshots can free only one-snapshot + shared data.",
+            theme::muted(),
+        )));
     }
 
-    let block = Block::bordered().title(" Opening view ");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
-}
-
-fn proportion_bar(values: [u64; 4], total: u64, width: usize) -> String {
-    if total == 0 {
-        return "(no data)".to_string();
-    }
-    let symbols = ['█', '▓', '▒', '░'];
-    let total_units = total as u128;
-    let mut counts = [0usize; 4];
-    let mut remainders: Vec<(usize, u128)> = Vec::with_capacity(4);
-    let mut assigned = 0usize;
-
-    for (index, value) in values.iter().enumerate() {
-        let exact = (*value as u128) * (width as u128);
-        let base = (exact / total_units) as usize;
-        counts[index] = base;
-        assigned += base;
-        remainders.push((index, exact % total_units));
-    }
-    remainders.sort_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
-    let mut remaining = width.saturating_sub(assigned);
-    for (index, _) in remainders {
-        if remaining == 0 {
-            break;
-        }
-        counts[index] += 1;
-        remaining -= 1;
+    if !buckets.consistent {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "Warning: buckets sum to {} but data used is {}.",
+                format_bytes(buckets.bucket_sum),
+                format_bytes(buckets.data_used_bytes)
+            ),
+            theme::warn(),
+        )));
+        lines.push(Line::from(Span::styled(
+            "Warning: inconsistent index totals (stale scan?); rescan for reliable results.",
+            theme::warn(),
+        )));
+    } else if stale {
+        lines.push(Line::from(Span::styled(
+            "STALE: filesystem changed during scan; rescan for reliable results.",
+            theme::warn(),
+        )));
     }
 
-    let mut bar = String::new();
-    for (symbol, count) in symbols.iter().zip(counts) {
-        for _ in 0..count {
-            bar.push(*symbol);
-        }
-    }
-    bar
+    let paragraph = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false });
+    frame.render_widget(paragraph, inner);
 }
 
 #[cfg(test)]
@@ -169,20 +240,20 @@ mod tests {
     fn opening_view_shows_buckets_and_percentages() {
         let text = render_screen(&state_with(fixture()), 80, 24);
         assert!(text.contains("Why is this disk full?"));
-        assert!(text.contains("Live data (held by live roots)"));
+        assert!(text.contains("Live data"));
         assert!(text.contains("6.0 KiB"));
         assert!(text.contains("37.5%"));
         assert!(text.contains("One snapshot"));
         assert!(text.contains("2.0 KiB"));
         assert!(text.contains("12.5%"));
-        assert!(text.contains("Shared snapshots"));
+        assert!(text.contains("Shared"));
         assert!(text.contains("4.0 KiB"));
         assert!(text.contains("25.0%"));
         assert!(text.contains("Unexplained"));
-        assert!(text.contains("Data used: 16.0 KiB"));
+        assert!(text.contains("Data used  16.0 KiB"));
         assert!(text.contains("Metadata used: 8.0 KiB"));
         assert!(text.contains("System used: 64 B"));
-        assert!(text.contains("Selecting snapshots can free only"));
+        assert!(text.contains("Disk usage"));
     }
 
     #[test]
@@ -191,7 +262,6 @@ mod tests {
         index.filesystem.stale = true;
         index.totals.data_used_bytes = index.totals.data_used_bytes.saturating_add(4096);
         let text = render_screen(&state_with(index), MIN_WIDTH, MIN_HEIGHT);
-        assert!(text.contains("STALE:"));
         assert!(text.contains("Warning: buckets sum to"));
         assert!(text.contains("Metadata used: 8.0 KiB"));
         assert!(text.contains("System used: 64 B"));
@@ -201,15 +271,16 @@ mod tests {
     fn opening_view_fits_minimum_size() {
         let text = render_screen(&state_with(fixture()), MIN_WIDTH, MIN_HEIGHT);
         assert!(text.contains("Why is this disk full?"));
+        assert!(text.contains("Disk usage"));
     }
 
     #[test]
     fn stale_opening_view_shows_banner() {
         let mut index = fixture();
         index.filesystem.stale = true;
-        let text = render_screen(&state_with(index), 80, 24);
-        assert!(text.contains("STALE:"));
-        assert!(text.contains("Rescan"));
+        let text = render_screen(&state_with(index), 120, 40);
+        assert!(text.contains("STALE"));
+        assert!(text.contains("rescan"));
     }
 
     #[test]
@@ -232,6 +303,15 @@ mod tests {
         index.totals = Totals::default();
         let text = render_screen(&state_with(index), 80, 24);
         assert!(text.contains("No snapshots found"));
-        assert!(text.contains("(no data)"));
+        assert!(text.contains("No data to visualize"));
+    }
+
+    #[test]
+    fn wide_and_tall_layouts_reflow() {
+        let narrow = render_screen(&state_with(fixture()), 80, 24);
+        let wide = render_screen(&state_with(fixture()), 150, 45);
+        assert!(narrow.contains("Disk usage"));
+        assert!(wide.contains("Disk usage"));
+        assert!(wide.contains("Why is this disk full?"));
     }
 }

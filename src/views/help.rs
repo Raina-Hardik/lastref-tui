@@ -4,38 +4,50 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
-use crate::views::centered_rect;
+use crate::views::{centered_rect, theme};
 
 pub fn render(frame: &mut Frame, area: Rect) {
-    let popup = centered_rect(72, 22, area);
+    let width = area.width.saturating_sub(8).clamp(68, 82).min(area.width);
+    let height = area.height.saturating_sub(2).clamp(1, 22);
+    let popup = centered_rect(width, height, area);
     frame.render_widget(Clear, popup);
 
+    let heading = |text: &str| Line::from(Span::styled(text.to_string(), theme::accent()));
+    let bold = Style::new().add_modifier(Modifier::BOLD);
     let lines = vec![
         Line::from(Span::styled(
             "Read-only: never scans, deletes, or runs commands.",
-            Style::new().add_modifier(Modifier::BOLD),
+            bold,
         )),
-        Line::raw("Views: 1 why  2 timeline  3 suggestions  4 detail  Tab cycle"),
-        Line::raw("  o open  r reload  ? help  q / Ctrl-C quit"),
-        Line::raw("Timeline: arrows/hjkl move  PgUp/PgDn  Home/End  Space toggle"),
-        Line::raw("  a all  c clear  i invert  d delete commands  q quit"),
-        Line::raw("Suggestions: target B/K/M/G/T (binary)  Enter run  y apply"),
-        Line::raw("  t max when unreachable  Esc timeline  Tab views"),
-        Line::raw("Detail: jk move  Enter folder  Bksp/Left up  [/] root  s sort"),
-        Line::raw("  / or f filter (Enter keep, Esc clear)  d delete commands"),
-        Line::raw("Open: Enter load (empty = recent)  Tab/Up/Down recent  Bksp edit"),
-        Line::raw("Text entry captures digits/q; Tab cycles views after Enter/Esc."),
-        Line::raw("Modal: Esc/d close  j/k scroll  PgUp/PgDn (read-only)"),
-        Line::raw("Press Esc or ? to close help."),
+        Line::raw(""),
+        heading("Views"),
+        Line::raw("  1 Why  2 Timeline  3 Suggest  4 Detail    Tab/BackTab cycle"),
+        Line::raw("  o open   r reload   ? help   q / Ctrl+C quit"),
+        Line::raw(""),
+        heading("Timeline"),
+        Line::raw("  arrows/hjkl move  PgUp/PgDn  Home/End  Space/Enter toggle"),
+        Line::raw("  a all   c clear   i invert   d delete commands"),
+        Line::raw(""),
+        heading("Suggestions"),
+        Line::raw("  target: B, K/KiB, M/MiB, G/GiB, T/TiB (results update live)"),
+        Line::raw("  Enter validate   y apply   t max if unreachable   Esc timeline"),
+        Line::raw(""),
+        heading("Detail"),
+        Line::raw("  jk move  Enter folder  Bksp/Left up  [/] root  s sort  / filter"),
+        Line::raw("  filter: Enter keep, Esc clear  ·  text entry captures digits/q"),
+        heading("Open index"),
+        Line::raw("  Enter load (empty=recent)  Tab/Up/Down recent  Bksp  Esc quit"),
+        Line::raw("  Modal: Esc/d close  j/k scroll  PgUp/PgDn  ·  Esc/? close help"),
     ];
 
-    let block = Block::bordered().title(" Help ");
-    frame.render_widget(
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .block(block),
-        popup,
-    );
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(theme::active_border())
+        .title(Line::from(vec![
+            Span::styled(" Help ", theme::accent()),
+            Span::styled("· ? or Esc closes ", theme::muted()),
+        ]));
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
 }

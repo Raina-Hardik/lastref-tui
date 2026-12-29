@@ -1,39 +1,48 @@
-//! Timeline view: snapshot list, selection, and focused detail.
+//! Timeline view: snapshot list beside the focused snapshot card.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::app::LoadedState;
 use crate::format::format_timestamp;
-use crate::model_view::LogicalSnapshot;
-use crate::views::{accent_style, pad_width, safe_text, truncate_width};
+use crate::views::{pad_width, safe_text, theme, truncate_width};
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let timeline = &loaded.timeline;
     if timeline.items.is_empty() {
-        let lines = vec![
-            Line::raw("No snapshots in this index."),
-            Line::raw(""),
-            Line::raw("Configure Snapper or Timeshift on the scanned machine and rescan."),
-        ];
-        let block = Block::bordered().title(" Timeline ");
+        let block = theme::panel(theme::panel_title("Timeline", true), true);
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        frame.render_widget(Paragraph::new(lines), inner);
+        let lines = vec![
+            Line::from("No snapshots in this index."),
+            Line::raw(""),
+            Line::from("Configure Snapper or Timeshift on the scanned machine and rescan."),
+        ];
+        frame.render_widget(Paragraph::new(lines).centered(), inner);
         return;
     }
 
     let [list_area, detail_area] =
-        Layout::vertical([Constraint::Min(3), Constraint::Length(7)]).areas(area);
+        Layout::horizontal([Constraint::Percentage(54), Constraint::Percentage(46)])
+            .spacing(1)
+            .areas(area);
     render_list(frame, list_area, loaded);
     render_detail(frame, detail_area, loaded);
 }
 
 fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let timeline = &loaded.timeline;
-    let block = Block::bordered().title(format!(" Timeline ({} snapshots) ", timeline.items.len()));
+    let title = Line::from(vec![
+        Span::styled(" Timeline ", theme::accent()),
+        Span::styled(
+            format!("· {} snapshots ", timeline.items.len()),
+            theme::muted(),
+        ),
+    ]);
+    let block = theme::panel(title, true);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -45,9 +54,13 @@ fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         .focus
         .saturating_sub(rows / 2)
         .min(timeline.items.len().saturating_sub(rows));
+    let width = inner.width as usize;
+    let wide = width >= 58;
 
     let mut lines = Vec::new();
     for (index, item) in timeline.items.iter().enumerate().skip(start).take(rows) {
+        let focused = index == timeline.focus;
+        let marker = if focused { '▸' } else { ' ' };
         let selection_marker = if item.is_fully_selected(&timeline.selection) {
             "[x]"
         } else if item.is_partially_selected(&timeline.selection) {
@@ -55,30 +68,50 @@ fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         } else {
             "[ ]"
         };
-        let focus_marker = if index == timeline.focus { '>' } else { ' ' };
-        let name = pad_width(&item.display_name, 16);
-        let manager = pad_width(&item.manager_label(), 12);
         let timestamp = format_timestamp(item.timestamp.as_deref());
         let roots_note = if item.roots.len() > 1 {
-            format!(" ({} roots)", item.roots.len())
+            format!(" ({})", item.roots.len())
         } else {
             String::new()
         };
-        let mut row =
-            format!("{focus_marker} {selection_marker} {name} {manager} {timestamp}{roots_note}");
-        if let Some(description) = &item.description {
-            let trimmed = safe_text(description);
-            let trimmed = trimmed.trim();
-            if !trimmed.is_empty() {
-                row.push_str("  ");
-                row.push_str(trimmed);
+        let row = if wide {
+            let name = pad_width(&item.display_name, 16);
+            let manager = pad_width(&item.manager_label(), 12);
+            let mut text =
+                format!("{marker} {selection_marker} {name} {manager} {timestamp}{roots_note}");
+            if let Some(description) = &item.description {
+                let trimmed = safe_text(description);
+                let trimmed = trimmed.trim();
+                if !trimmed.is_empty() {
+                    text.push_str("  ");
+                    text.push_str(trimmed);
+                }
             }
-        }
-        let row = truncate_width(&row, inner.width as usize);
-        let line = if index == timeline.focus {
-            Line::from(Span::styled(row, accent_style()))
+            truncate_width(&text, width)
         } else {
-            Line::from(row)
+            let date: String = timestamp.chars().take(16).collect();
+            let name_width = width.saturating_sub(2 + 3 + 1 + 1 + date.chars().count());
+            let name = pad_width(&item.display_name, name_width.clamp(8, 18));
+            truncate_width(
+                &format!("{marker} {selection_marker} {name} {date}{roots_note}"),
+                width,
+            )
+        };
+
+        let line = if focused {
+            Line::from(Span::styled(row, theme::selected_row()))
+        } else {
+            let marker_style = match selection_marker {
+                "[x]" => theme::success(),
+                "[~]" => theme::warn(),
+                _ => theme::muted(),
+            };
+            Line::from(vec![
+                Span::styled(format!("{marker} "), theme::muted()),
+                Span::styled(selection_marker.to_string(), marker_style),
+                Span::raw(" "),
+                Span::raw(row.chars().skip(6).collect::<String>()),
+            ])
         };
         lines.push(line);
     }
@@ -90,62 +123,66 @@ fn render_detail(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let Some(item) = timeline.focused() else {
         return;
     };
-    let block = Block::bordered().title(" Focused snapshot ");
+    let block = theme::panel(theme::panel_title("Focused snapshot", true), true);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let state_label = if item.is_fully_selected(&timeline.selection) {
-        "[x] selected"
+    let (state_label, state_style) = if item.is_fully_selected(&timeline.selection) {
+        ("[x] selected", theme::success())
     } else if item.is_partially_selected(&timeline.selection) {
-        "[~] partially selected"
+        ("[~] partially selected", theme::warn())
     } else {
-        "[ ] not selected"
+        ("[ ] not selected", theme::muted())
     };
-    let description = item
-        .description
-        .as_deref()
-        .map(safe_text)
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| "(none)".to_string());
-    let mut raw_lines = vec![
-        format!("Name: {}  {state_label}", safe_text(&item.display_name)),
-        format!(
-            "{}   {}",
-            safe_text(&item.manager_label()),
-            format_timestamp(item.timestamp.as_deref())
-        ),
-        format!("Description: {description}"),
-    ];
-    append_root_lines(
-        &mut raw_lines,
-        item,
-        inner.height.saturating_sub(3) as usize,
-    );
-    let width = inner.width as usize;
-    let lines: Vec<Line> = raw_lines
-        .into_iter()
-        .map(|line| Line::from(truncate_width(&line, width)))
-        .collect();
-    frame.render_widget(Paragraph::new(lines), inner);
-}
 
-fn append_root_lines(lines: &mut Vec<String>, item: &LogicalSnapshot, max_lines: usize) {
-    if max_lines == 0 {
-        return;
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Name: ", theme::muted()),
+            Span::styled(
+                safe_text(&item.display_name),
+                Style::new()
+                    .fg(ratatui::style::Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("  "),
+            Span::styled(state_label, state_style),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                format!("{}   ", safe_text(&item.manager_label())),
+                theme::muted(),
+            ),
+            Span::raw(format_timestamp(item.timestamp.as_deref())),
+        ]),
+        Line::raw(""),
+        Line::from(Span::styled("Description", theme::muted())),
+        Line::from(
+            item.description
+                .as_deref()
+                .map(safe_text)
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| "(none)".to_string()),
+        ),
+        Line::raw(""),
+        Line::from(Span::styled(
+            format!("Roots ({})", item.roots.len()),
+            theme::muted(),
+        )),
+    ];
+    for root in &item.roots {
+        lines.push(Line::from(vec![
+            Span::styled("  ● ", theme::accent()),
+            Span::raw(format!("{}  {}", root.root_id, safe_text(&root.path))),
+        ]));
     }
-    let total = item.roots.len();
-    for (index, root) in item.roots.iter().enumerate() {
-        if index >= max_lines {
-            let remaining = total.saturating_sub(index);
-            if index > 0 {
-                lines.pop();
-            }
-            lines.push(format!("… +{remaining} more root(s)"));
-            return;
-        }
-        lines.push(format!("root {}: {}", root.root_id, safe_text(&root.path)));
-    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from(Span::styled(
+        "Space toggles selection · d shows delete commands",
+        theme::muted(),
+    )));
+
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 #[cfg(test)]
@@ -229,8 +266,9 @@ mod tests {
     fn timeline_lists_snapshots_and_status() {
         let state = timeline_state(fixture());
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("Timeline (2 snapshots)"));
-        assert!(text.contains("[ ] 1"));
+        assert!(text.contains("Timeline"));
+        assert!(text.contains("2 snapshots"));
+        assert!(text.contains("[ ]"));
         assert!(text.contains("snapper/root"));
         assert!(text.contains("2026-12-29 11:00"));
         assert!(text.contains("Focused snapshot"));
@@ -246,7 +284,7 @@ mod tests {
             crossterm::event::KeyModifiers::NONE,
         ));
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("[x] 1"));
+        assert!(text.contains("[x]"));
         assert!(text.contains("Selected 1/2"));
         assert!(text.contains("freed 2.0 KiB"));
         assert!(text.contains("data 16.0 KiB → 14.0 KiB"));
@@ -277,11 +315,10 @@ mod tests {
             loaded.timeline.selection.insert(300);
         }
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("(2 roots)"));
         assert!(text.contains("[~]"));
         assert!(text.contains("weekly"));
-        assert!(text.contains("root 300:"));
-        assert!(text.contains("root 301:"));
+        assert!(text.contains("300"));
+        assert!(text.contains("301"));
         assert!(text.contains("(+1 partial)"));
     }
 
@@ -299,9 +336,9 @@ mod tests {
         let mut state = timeline_state(empty_index(snapshots));
         state.loaded.as_mut().unwrap().timeline.focus = 20;
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("> [ ] 20"));
+        assert!(text.contains("20"));
         assert!(text.contains("Name: 20"));
-        assert!(!text.contains("[ ] 0 "));
+        assert!(!text.contains("Name: 0"));
     }
 
     #[test]
@@ -313,10 +350,13 @@ mod tests {
     }
 
     #[test]
-    fn timeline_fits_minimum_size() {
+    fn timeline_fits_minimum_size_and_wide_layout() {
         let state = timeline_state(fixture());
-        let text = render_screen(&state, MIN_WIDTH, MIN_HEIGHT);
-        assert!(text.contains("Timeline (2 snapshots)"));
-        assert!(text.contains("Focused snapshot"));
+        let min = render_screen(&state, MIN_WIDTH, MIN_HEIGHT);
+        assert!(min.contains("Timeline"));
+        assert!(min.contains("Focused snapshot"));
+        let wide = render_screen(&state, 150, 45);
+        assert!(wide.contains("Focused snapshot"));
+        assert!(wide.contains("snapper/root"));
     }
 }

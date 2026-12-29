@@ -1,15 +1,15 @@
-//! Detail view: per-file/folder drill-down from core `FileDetail` records.
+//! Detail view: file/folder drill-down with a responsive side panel.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::app::LoadedState;
 use crate::format::format_bytes;
 use crate::model_view::{DetailEntry, DetailEntryKind};
-use crate::views::{accent_style, pad_width, safe_text, truncate_width};
+use crate::views::{pad_width, safe_text, theme, truncate_width};
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     if !loaded.index.has_detail() {
@@ -20,7 +20,7 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         render_message_block(
             frame,
             area,
-            " Detail ",
+            "Detail",
             &[
                 "No file detail records in this index.",
                 "",
@@ -30,14 +30,13 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         return;
     }
 
-    let [meta_area, list_area, info_area] = Layout::vertical([
-        Constraint::Length(2),
-        Constraint::Min(3),
-        Constraint::Length(5),
-    ])
-    .areas(area);
-
+    let [meta_area, body_area] =
+        Layout::vertical([Constraint::Length(4), Constraint::Min(6)]).areas(area);
     render_meta(frame, meta_area, loaded);
+    let [list_area, info_area] =
+        Layout::horizontal([Constraint::Percentage(58), Constraint::Percentage(42)])
+            .spacing(1)
+            .areas(body_area);
     render_list(frame, list_area, loaded);
     render_info(frame, info_area, loaded);
 }
@@ -46,29 +45,49 @@ fn render_missing_detail(frame: &mut Frame, area: Rect) {
     render_message_block(
         frame,
         area,
-        " Detail unavailable ",
+        "Detail unavailable",
         &[
             "This index has no detail data.",
             "",
             "Rescan with: lastref scan --detail --output <file>",
             "",
-            "The opening, timeline, and suggestions views still work without detail data.",
+            "Opening, timeline, and suggestions views still work without detail data.",
         ],
     );
 }
 
 fn render_message_block(frame: &mut Frame, area: Rect, title: &str, lines: &[&str]) {
-    let lines: Vec<Line> = lines.iter().map(|line| Line::raw(*line)).collect();
-    let block = Block::bordered().title(title.to_string());
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    frame.render_widget(Paragraph::new(lines), inner);
+    let popup = crate::views::centered_rect(
+        area.width.saturating_sub(4).clamp(56, 84),
+        (lines.len() as u16 + 6).clamp(9, area.height),
+        area,
+    );
+    let block = theme::panel(theme::panel_title(title, true), true);
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+    let lines: Vec<Line> = lines
+        .iter()
+        .map(|line| {
+            if line.is_empty() {
+                Line::raw("")
+            } else {
+                Line::from(Span::raw(*line))
+            }
+        })
+        .collect();
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }).centered(),
+        inner,
+    );
 }
 
 fn render_meta(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
-    let [first, second] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
     let detail = &loaded.detail;
+    let block = theme::panel(theme::panel_title("Detail", true), true);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let width = inner.width as usize;
+
     let root_line = match detail.root_info().and_then(|info| {
         detail
             .roots
@@ -77,30 +96,34 @@ fn render_meta(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             .map(|position| (position, info))
     }) {
         Some((position, info)) => format!(
-            "Root {}/{}: {}  ({} files, {})  {}",
+            "‹ Root {}/{} › {} · {} {} · {} · {}",
             position + 1,
             detail.roots.len(),
             safe_text(&info.label),
             info.file_count,
+            if info.file_count == 1 {
+                "file"
+            } else {
+                "files"
+            },
             format_bytes(info.total_bytes),
             safe_text(&info.path),
         ),
         None => "Root: (none)".to_string(),
     };
-    let width = first.width as usize;
-    frame.render_widget(
-        Paragraph::new(Line::from(truncate_width(&root_line, width))),
-        first,
-    );
+    let root_line = Line::from(Span::styled(
+        truncate_width(&root_line, width),
+        Style::new().add_modifier(Modifier::BOLD),
+    ));
 
     let dir_display = if detail.dir.is_empty() {
         "/".to_string()
     } else {
         safe_text(&detail.dir)
     };
-    let line = if detail.editing_filter {
+    let filter_line = if detail.editing_filter {
         format!(
-            "Filter [editing; Enter done, Esc clear]: {}   ({dir_display})",
+            "Filter [editing; Enter done, Esc clear]: {}   Dir: {dir_display}",
             safe_text(&detail.filter)
         )
     } else {
@@ -114,16 +137,29 @@ fn render_meta(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             detail.sort.label()
         )
     };
-    let width = second.width as usize;
-    frame.render_widget(
-        Paragraph::new(Line::from(truncate_width(&line, width))),
-        second,
-    );
+    let filter_line = Line::from(Span::styled(
+        truncate_width(&filter_line, width),
+        theme::muted(),
+    ));
+
+    frame.render_widget(Paragraph::new(vec![root_line, filter_line]), inner);
 }
 
 fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let detail = &loaded.detail;
-    let block = Block::bordered().title(format!(" Detail: {} entries ", detail.entries.len()));
+    let entry_word = if detail.entries.len() == 1 {
+        "entry"
+    } else {
+        "entries"
+    };
+    let title = Line::from(vec![
+        Span::styled(" Files ", theme::accent()),
+        Span::styled(
+            format!("· {} {entry_word} ", detail.entries.len()),
+            theme::muted(),
+        ),
+    ]);
+    let block = theme::panel(title, true);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -133,7 +169,10 @@ fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         } else {
             "No entries match the filter."
         };
-        frame.render_widget(Paragraph::new(Line::from(message)), inner);
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(message, theme::muted()))).centered(),
+            inner,
+        );
         return;
     }
 
@@ -141,78 +180,130 @@ fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     if rows == 0 {
         return;
     }
+    let width = inner.width as usize;
+    let wide = width >= 56;
+
+    let mut lines = Vec::new();
+    if rows >= 2 {
+        let header = if wide {
+            format!(
+                "  {} {:>10} {:>10} {:>10}",
+                pad_width("Name", 18),
+                "Size",
+                "Excl",
+                "Shared"
+            )
+        } else {
+            format!(
+                "  {} {:>10}",
+                pad_width("Name", width.saturating_sub(13)),
+                "Size"
+            )
+        };
+        lines.push(Line::from(Span::styled(
+            truncate_width(&header, width),
+            theme::muted(),
+        )));
+    }
+    let row_budget = rows.saturating_sub(lines.len());
     let start = detail
         .focus
-        .saturating_sub(rows / 2)
-        .min(detail.entries.len().saturating_sub(rows));
-    let mut lines = Vec::new();
-    for (index, entry) in detail.entries.iter().enumerate().skip(start).take(rows) {
-        lines.push(entry_line(
-            entry,
-            index == detail.focus,
-            inner.width as usize,
-        ));
+        .saturating_sub(row_budget / 2)
+        .min(detail.entries.len().saturating_sub(row_budget));
+
+    for (index, entry) in detail
+        .entries
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(row_budget)
+    {
+        lines.push(entry_line(entry, index == detail.focus, width, wide));
     }
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-fn entry_line(entry: &DetailEntry, focused: bool, width: usize) -> Line<'static> {
-    let focus_marker = if focused { '>' } else { ' ' };
+fn entry_line(entry: &DetailEntry, focused: bool, width: usize, wide: bool) -> Line<'static> {
+    let focus_marker = if focused { '▸' } else { ' ' };
     let kind = match entry.kind {
-        DetailEntryKind::Folder { .. } => "D",
-        DetailEntryKind::File { .. } => "F",
+        DetailEntryKind::Folder { .. } => "[D]",
+        DetailEntryKind::File { .. } => "[F]",
     };
-    let name = pad_width(&entry.name, 16);
-    let raw = format!(
-        "{focus_marker} [{kind}] {name} {:>10} {:>10} {:>10}",
-        format_bytes(entry.bytes),
-        format_bytes(entry.exclusive_bytes),
-        format_bytes(entry.shared_bytes)
-    );
+    let raw = if wide {
+        let name = pad_width(&entry.name, 18);
+        format!(
+            "{focus_marker} {kind} {name} {:>10} {:>10} {:>10}",
+            format_bytes(entry.bytes),
+            format_bytes(entry.exclusive_bytes),
+            format_bytes(entry.shared_bytes)
+        )
+    } else {
+        let name_width = width.saturating_sub(2 + 3 + 1 + 11).clamp(8, 18);
+        let name = pad_width(&entry.name, name_width);
+        format!(
+            "{focus_marker} {kind} {name} {:>10}",
+            format_bytes(entry.bytes)
+        )
+    };
     let row = truncate_width(&raw, width);
     if focused {
-        Line::from(Span::styled(row, accent_style()))
+        Line::from(Span::styled(row, theme::selected_row()))
     } else {
-        Line::from(row)
+        let kind_style = match entry.kind {
+            DetailEntryKind::Folder { .. } => theme::accent(),
+            DetailEntryKind::File { .. } => theme::muted(),
+        };
+        let body: String = row.chars().skip(6).collect();
+        Line::from(vec![
+            Span::styled(format!("{focus_marker} "), theme::muted()),
+            Span::styled(format!("{kind} "), kind_style),
+            Span::raw(body),
+        ])
     }
 }
 
 fn render_info(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
-    let block = Block::bordered().title(" Focused entry ");
+    let block = theme::panel(theme::panel_title("Focused entry", true), true);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
     let Some(entry) = loaded.detail.focused_entry() else {
-        frame.render_widget(Paragraph::new(Line::from("No entry focused.")), inner);
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "No entry focused.",
+                theme::muted(),
+            )))
+            .centered(),
+            inner,
+        );
         return;
     };
 
     let context = match entry.kind {
         DetailEntryKind::Folder { file_count } => format!(
-            "Folder: {file_count} file(s) recursively; shared bytes repeat per referencing file/root, hardlinks per path"
+            "Folder · {file_count} file(s) recursively; shared bytes repeat per referencing file/root, hardlinks per path"
         ),
         DetailEntryKind::File { root_id } => format!(
-            "File: root {root_id}; descriptive bytes only (selection totals come from extent groups)"
+            "File · root {root_id}; descriptive bytes only (selection totals come from extent groups)"
         ),
     };
-    let width = inner.width as usize;
     let lines = vec![
-        Line::from(truncate_width(
-            &format!("Path: {}", safe_text(&entry.path)),
-            width,
+        Line::from(Span::styled("Path", theme::muted())),
+        Line::from(Span::styled(
+            safe_text(&entry.path),
+            Style::new().add_modifier(Modifier::BOLD),
         )),
-        Line::from(truncate_width(
-            &format!(
-                "Size: {}   Exclusive: {}   Shared: {}",
-                format_bytes(entry.bytes),
-                format_bytes(entry.exclusive_bytes),
-                format_bytes(entry.shared_bytes),
-            ),
-            width,
+        Line::raw(""),
+        Line::from(format!("Size: {}", format_bytes(entry.bytes))),
+        Line::from(format!(
+            "Exclusive: {}",
+            format_bytes(entry.exclusive_bytes)
         )),
-        Line::from(truncate_width(&context, width)),
+        Line::from(format!("Shared: {}", format_bytes(entry.shared_bytes))),
+        Line::raw(""),
+        Line::from(Span::styled(context, theme::muted())),
     ];
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 #[cfg(test)]
@@ -244,18 +335,12 @@ mod tests {
 
     #[test]
     fn detail_view_focuses_snapshot_root_from_timeline() {
-        // Focus snapshot 1 on the timeline, then open detail.
         let mut state = AppState::loaded(IndexSource::Stdin, fixture(), Vec::new(), None);
         state.handle_key(key(crossterm::event::KeyCode::Char('2')));
         state.handle_key(key(crossterm::event::KeyCode::Char('4')));
-        assert_eq!(
-            state.loaded.as_ref().unwrap().detail.root_id,
-            Some(257),
-            "snapshot 1's root should be preferred over the live root"
-        );
+        assert_eq!(state.loaded.as_ref().unwrap().detail.root_id, Some(257));
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("Detail view") || text.contains("Detail:"));
-        assert!(text.contains("Root"));
+        assert!(text.contains("Detail"));
         assert!(text.contains("1 [snapper/root]"));
         assert!(text.contains("/.snapshots/1/snapshot"));
         assert!(text.contains("/file.bin"));
@@ -265,15 +350,13 @@ mod tests {
     #[test]
     fn detail_view_lists_folders_and_files_with_sizes() {
         let mut state = detail_state(fixture());
-        // Default prefers live root 256 (focused timeline is root 257? ensure logic chose focused snapshot 257).
-        // Switch to live root explicitly with '['/'[' or find it via cycling.
         {
             let loaded = state.loaded.as_mut().unwrap();
             loaded.detail.select_root(&loaded.index, Some(256));
         }
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("[F] file.bin"));
-        assert!(text.contains("[D] dir"));
+        assert!(text.contains("[F] file.bin"), "{text}");
+        assert!(text.contains("[D] dir"), "{text}");
         assert!(text.contains("8.0 KiB"));
         assert!(text.contains("2.0 KiB"));
         assert!(text.contains("Focused entry"));
@@ -312,7 +395,7 @@ mod tests {
         let state = detail_state(fixture());
         let text = render_screen(&state, MIN_WIDTH, MIN_HEIGHT);
         assert!(text.contains("Root"));
-        assert!(text.contains("Detail:"));
+        assert!(text.contains("Detail"));
         assert!(text.contains("Focused entry"));
     }
 
@@ -366,7 +449,7 @@ mod tests {
         let text = render_screen(&state, 120, 40);
         let render_elapsed = render_started.elapsed();
         eprintln!("large detail: aggregate {aggregate_elapsed:?}, render {render_elapsed:?}");
-        assert!(text.contains("Detail:"));
+        assert!(text.contains("Detail"));
         assert!(text.contains("50 entries"));
         assert!(aggregate_elapsed.as_millis() < 500);
         assert!(render_elapsed.as_millis() < 100);

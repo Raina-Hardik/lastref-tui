@@ -21,15 +21,15 @@ while the UI runs unprivileged locally or over SSH.
 
 ## Status
 
-v0.2.2: opening view, timeline multi-selection, read-only delete-command
-modal, suggestions via the core optimizer, and per-file/folder detail
-drill-down over `lastref scan --detail` records, plus open prompt with recent
-paths, help overlay, reload, stale/inconsistent warnings, and safe terminal
-setup/restore. v0.2.1 hardened terminal/Unicode safety, minimum-size layout
-(80×24), detail root sync, and text-entry behavior. v0.2.2 makes the open
-prompt immediately usable: Up/Down/Tab select recent indexes, an empty path
-plus Enter loads the selected recent, and recents are stored as canonical
-absolute paths.
+v0.3.0: Impala/diskonaut-inspired visual redesign with a centered responsive
+shell, rounded colored panels and tabs, a proportional treemap for disk
+usage buckets, side-by-side timeline/detail panels, centered suggestion/open
+cards, live-updating suggestions, colored selection highlights, and key-hint
+footers. Functionality: opening view, timeline multi-selection, read-only
+delete-command modal, suggestions via the core optimizer, per-file/folder
+detail drill-down over `lastref scan --detail` records, open prompt with
+recent paths, help overlay, reload, stale/inconsistent warnings, and safe
+terminal setup/restore. Minimum terminal 80×24.
 
 ## Build and run
 
@@ -56,9 +56,9 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
   `i` invert.
 - `d`: read-only delete commands for the current selection (never executed).
 - Suggestions: type a target (`B`, `K/KiB`, `M/MiB`, `G/GiB`, `T/TiB`, binary
-  units; `KB/MB/GB/TB` are rejected as ambiguous), `Enter` run, `y` apply to
-  the timeline, `t` set the maximum target and rerun when unreachable, `Esc`
-  back to the timeline.
+  units; `KB/MB/GB/TB` are rejected as ambiguous); results update live as you
+  type, `Enter` validates/runs, `y` applies to the timeline, `t` sets the
+  maximum target and reruns when unreachable, `Esc` back to the timeline.
 - Detail (needs an index scanned with `lastref scan --detail`): `j/k` or
   arrows move focus, `PgUp/PgDn`, `Home/End`; `Enter` opens the focused
   folder; `Backspace` or `Left` goes up a directory; `[`/`]` cycles roots;
@@ -80,8 +80,12 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 - **v0.2.1** — polish: strict 80×24 minimum, Unicode display width and
   control-character sanitization, detail root follow/filter fixes, clearer
   status/help, and no-TTY error handling.
-- **v0.2.2** (this release) — open prompt selectable recents/empty-Enter
-  load, canonical recent paths, clearer prompt instructions/footer.
+- **v0.2.2** — open prompt selectable recents/empty-Enter load, canonical
+  recent paths, clearer prompt instructions/footer.
+- **v0.3.0** (this release) — Impala/diskonaut-style responsive UI redesign:
+  centered shell, colored rounded panels/tabs, treemap opening view,
+  side-by-side timeline/detail panels, centered cards, live suggestions,
+  highlighted rows and key-hint footers.
 - **Later (candidates)** — timeline filter/search, snapshot comparison,
   OSC52 copy, saved selections.
 
