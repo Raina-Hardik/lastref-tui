@@ -32,7 +32,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     }
 
     if let Some(open) = state.open.as_ref() {
-        render_open(frame, area, open, &state.recents);
+        render_open(frame, area, open, &state.recents, state.loaded.is_some());
     } else if let Some(loaded) = state.loaded.as_ref() {
         render_loaded(frame, area, loaded);
     } else {
@@ -232,7 +232,13 @@ fn render_footer(frame: &mut Frame, area: Rect, keys: &str) {
     frame.render_widget(Paragraph::new(Line::from(keys)), area);
 }
 
-fn render_open(frame: &mut Frame, area: Rect, open: &OpenState, recents: &[PathBuf]) {
+fn render_open(
+    frame: &mut Frame,
+    area: Rect,
+    open: &OpenState,
+    recents: &[PathBuf],
+    has_loaded_index: bool,
+) {
     let [header, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
@@ -254,8 +260,12 @@ fn render_open(frame: &mut Frame, area: Rect, open: &OpenState, recents: &[PathB
     let width = inner.width as usize;
 
     let mut lines = vec![
-        Line::raw("Index path (use '-' for stdin):"),
-        Line::from(truncate_width(&format!("> {}_", open.input), width)),
+        Line::raw("Open a lastref JSONL index file."),
+        Line::raw("Path (or '-' for stdin; empty path + Enter loads selected recent):"),
+        Line::from(Span::styled(
+            truncate_width(&format!("> {}_", open.input), width),
+            Style::new().add_modifier(Modifier::REVERSED),
+        )),
         Line::raw(""),
     ];
     if let Some(error) = &open.error {
@@ -265,13 +275,18 @@ fn render_open(frame: &mut Frame, area: Rect, open: &OpenState, recents: &[PathB
         )));
         lines.push(Line::raw(""));
     }
-    lines.push(Line::raw("Recent indexes (Tab to cycle):"));
+    lines.push(Line::raw("Recent indexes (Tab/Up/Down selects):"));
     if recents.is_empty() {
         lines.push(Line::raw("  (none yet)"));
     } else {
+        let selected = open
+            .recent_cursor
+            .unwrap_or(0)
+            .min(recents.len().saturating_sub(1));
         for (position, path) in recents.iter().enumerate() {
+            let marker = if position == selected { '>' } else { ' ' };
             lines.push(Line::from(truncate_width(
-                &format!("  {}. {}", position + 1, path.display()),
+                &format!(" {marker} {}. {}", position + 1, path.display()),
                 width,
             )));
         }
@@ -279,11 +294,12 @@ fn render_open(frame: &mut Frame, area: Rect, open: &OpenState, recents: &[PathB
 
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 
-    render_footer(
-        frame,
-        footer,
-        " Enter load   Tab recent   Backspace edit   Esc cancel ",
-    );
+    let footer_keys = if has_loaded_index {
+        " Enter load   Tab/Up/Down recent   Backspace edit   Esc back "
+    } else {
+        " Enter load   Tab/Up/Down recent   Backspace edit   Esc quit "
+    };
+    render_footer(frame, footer, footer_keys);
 }
 
 fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
@@ -506,12 +522,27 @@ mod tests {
             None,
         );
         let text = screen(&state, 80, 24);
-        assert!(text.contains("Index path"));
+        assert!(text.contains("Open a lastref JSONL index file."));
+        assert!(text.contains("Path (or '-' for stdin"));
         assert!(text.contains("/tmp/one.jsonl"));
         assert!(text.contains("/tmp/two.jsonl"));
+        assert!(text.contains("> 1. /tmp/one.jsonl"));
         assert!(text.contains("Enter load"));
-        assert!(text.contains("Tab recent"));
-        assert!(text.contains("Esc cancel"));
+        assert!(text.contains("Tab/Up/Down recent"));
+        assert!(text.contains("Esc quit"));
+    }
+
+    #[test]
+    fn open_prompt_from_loaded_index_says_back() {
+        let mut state = loaded_state();
+        state.handle_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('o'),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert!(state.open.is_some());
+        let text = screen(&state, 80, 24);
+        assert!(text.contains("Esc back"));
+        assert!(!text.contains("Esc quit"));
     }
 
     #[test]

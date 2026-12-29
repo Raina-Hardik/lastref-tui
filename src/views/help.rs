@@ -25,7 +25,7 @@ pub fn render(frame: &mut Frame, area: Rect) {
         Line::raw("  t max when unreachable  Esc timeline  Tab views"),
         Line::raw("Detail: jk move  Enter folder  Bksp/Left up  [/] root  s sort"),
         Line::raw("  / or f filter (Enter keep, Esc clear)  d delete commands"),
-        Line::raw("Open: Enter load  Tab recent  Backspace edit  Esc cancel"),
+        Line::raw("Open: Enter load (empty = recent)  Tab/Up/Down recent  Bksp edit"),
         Line::raw("Text entry captures digits/q; Tab cycles views after Enter/Esc."),
         Line::raw("Modal: Esc/d close  j/k scroll  PgUp/PgDn (read-only)"),
         Line::raw("Press Esc or ? to close help."),

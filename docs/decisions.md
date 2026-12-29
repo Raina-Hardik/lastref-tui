@@ -125,3 +125,19 @@
 - **No-TTY behavior:** starting without an index and without a terminal exits
   non-zero with a clear "cannot initialize terminal (is this a TTY?)" error
   instead of a raw OS error.
+
+## 2026-12-29 — Open prompt usability (v0.2.2)
+
+- **Selectable recents:** the first recent path is highlighted; `Tab`, `Down`,
+  and `Up` cycle recent paths and fill the path field. Pressing `Enter` with an
+  empty path loads the selected recent (or the first recent), so a bare
+  `lastref-tui` launch with existing recents is immediately usable.
+- **Canonical recents:** successful path loads store canonical absolute paths
+  and existing relative entries are canonicalized when loaded, so recents keep
+  working from another working directory.
+- **Clearer prompt:** the opening screen states it opens a JSONL index, marks
+  the selected recent and highlighted input, and the footer says `Esc quit`
+  when no index is loaded vs `Esc back` when opened over a loaded index.
+- **First-run diagnosis:** a bare `cargo run` shows this open prompt; it is not
+  the main timeline yet. Load an index with
+  `cargo run -- tests/fixtures/snapper-v2.jsonl` or Enter on the recent path.

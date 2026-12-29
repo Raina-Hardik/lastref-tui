@@ -87,9 +87,15 @@ pub fn recents_path(xdg: &XdgDirs) -> PathBuf {
 }
 
 /// Load recent index paths; missing or unreadable state yields an empty list.
+///
+/// Paths that still exist are resolved to absolute canonical paths so they keep
+/// working when the UI is launched from another directory.
 pub fn load_recents(path: &Path) -> Vec<PathBuf> {
     match fs::read_to_string(path) {
-        Ok(text) => parse_recents(&text),
+        Ok(text) => parse_recents(&text)
+            .into_iter()
+            .map(|recent| fs::canonicalize(&recent).unwrap_or(recent))
+            .collect(),
         Err(_) => Vec::new(),
     }
 }

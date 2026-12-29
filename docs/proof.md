@@ -48,7 +48,9 @@ verified terminal output/exit behavior:
   suggestions max shortcut rerun, read-only modal, Unicode/control-character
   rendering, and resizing a 79×23 terminal to 80×24 (too-small message →
   rendered UI, clean exit and restore).
-- `mise run check` green (129 unit + 6 CLI tests at v0.2.1).
+- `mise run check` green (132 unit + 6 CLI tests at v0.2.2).
+- Bare launch smoke test (PTY): open prompt → empty Enter loads the selected
+  recent index → `2` switches to timeline; verified after canonical recents.
 
 ## Detail view expectations (`snapper-v2.jsonl`)
 
