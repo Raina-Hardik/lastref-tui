@@ -4,63 +4,62 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
 use crate::app::LoadedState;
 use crate::format::sanitize_text;
+use crate::views::{centered_rect, theme};
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let commands = loaded.delete_commands();
     let mut lines: Vec<Line> = vec![
         Line::from(Span::styled(
             "Read-only suggestions: nothing is executed. Review before running; you are responsible for them.",
-            Style::new().add_modifier(Modifier::BOLD),
+            theme::warn(),
         )),
         Line::raw(""),
     ];
 
     if !commands.snapper.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "Snapper",
-            Style::new().add_modifier(Modifier::BOLD),
-        )));
+        lines.push(Line::from(Span::styled("Snapper", theme::accent())));
         for command in &commands.snapper {
-            lines.push(Line::from(format!("  {}", sanitize_text(command))));
+            lines.push(command_line(command));
         }
         lines.push(Line::raw(""));
     }
 
     if !commands.timeshift.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "Timeshift",
-            Style::new().add_modifier(Modifier::BOLD),
-        )));
+        lines.push(Line::from(Span::styled("Timeshift", theme::accent())));
         for command in &commands.timeshift {
-            lines.push(Line::from(format!("  {}", sanitize_text(&command.command))));
-            lines.push(Line::from(format!(
-                "  # roots: {}",
-                sanitize_text(&command.root_paths.join(", "))
+            lines.push(command_line(&command.command));
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "    # roots: {}",
+                    sanitize_text(&command.root_paths.join(", "))
+                ),
+                theme::muted(),
             )));
         }
-        lines.push(Line::from(
-            "  # Warning: deleting subvolumes manually can leave Timeshift metadata inconsistent; prefer the timeshift command.",
-        ));
+        lines.push(Line::from(Span::styled(
+            "    # Warning: deleting subvolumes manually can leave Timeshift metadata inconsistent; prefer the timeshift command.",
+            theme::warn(),
+        )));
         lines.push(Line::raw(""));
     }
 
     if !commands.timeshift_partial.is_empty() {
         lines.push(Line::from(Span::styled(
             "Timeshift (partial selection)",
-            Style::new().add_modifier(Modifier::BOLD),
+            theme::warn(),
         )));
         for name in &commands.timeshift_partial {
             lines.push(Line::from(format!(
-                "  # {} is only partially selected; timeshift --delete removes all of its roots.",
+                "  # {} partially selected; timeshift --delete removes all of its roots.",
                 sanitize_text(name)
             )));
         }
         lines.push(Line::from(
-            "  # Use the btrfs subvolume delete lines below to match the selection.",
+            "    # Use the btrfs subvolume delete lines below to match the selection.",
         ));
         lines.push(Line::raw(""));
     }
@@ -68,25 +67,32 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     if !commands.subvolumes.is_empty() {
         lines.push(Line::from(Span::styled(
             "Manual subvolume fallback (matches selected roots)",
-            Style::new().add_modifier(Modifier::BOLD),
+            theme::accent(),
         )));
         for command in &commands.subvolumes {
-            lines.push(Line::from(format!("  {}", sanitize_text(command))));
+            lines.push(command_line(command));
         }
     }
 
-    let width = (area.width * 9 / 10).max(1);
-    let height = (area.height * 8 / 10).max(1);
-    let popup = Rect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + (area.height - height) / 2,
-        width,
-        height,
-    };
+    let width = area.width.saturating_sub(4).clamp(1, 96);
+    let height = area.height.saturating_sub(4).clamp(1, 30);
+    let popup = centered_rect(width, height, area);
     frame.render_widget(Clear, popup);
     let block = Block::bordered()
-        .title(" Delete commands (read-only) | never executed ")
-        .title_bottom(Line::from(" Esc/d close  j/k scroll  PgUp/PgDn "));
+        .border_type(BorderType::Rounded)
+        .border_style(theme::warn())
+        .title(Line::from(Span::styled(
+            " Delete commands (read-only) · never executed ",
+            theme::warn(),
+        )))
+        .title_bottom(theme::key_hints(
+            &[
+                ("Esc/d", "close"),
+                ("jk", "scroll"),
+                ("PgUp/PgDn", "scroll"),
+            ],
+            popup.width.saturating_sub(2) as usize,
+        ));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
     let scroll = loaded
@@ -100,6 +106,16 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             .scroll((scroll, 0)),
         inner,
     );
+}
+
+fn command_line(command: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled("  $ ", theme::accent()),
+        Span::styled(
+            sanitize_text(command),
+            Style::new().add_modifier(Modifier::BOLD),
+        ),
+    ])
 }
 
 #[cfg(test)]

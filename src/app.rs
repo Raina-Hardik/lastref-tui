@@ -822,7 +822,7 @@ impl AppState {
             KeyCode::Backspace => {
                 loaded.suggestions.input.pop();
                 loaded.suggestions.parse_error = None;
-                loaded.suggestions.outcome = None;
+                preview_suggestion(loaded);
             }
             KeyCode::Char('y') => {
                 apply_suggestion(loaded);
@@ -837,7 +837,7 @@ impl AppState {
                 } else {
                     loaded.suggestions.input.push('t');
                     loaded.suggestions.parse_error = None;
-                    loaded.suggestions.outcome = None;
+                    preview_suggestion(loaded);
                 }
             }
             KeyCode::Char(c)
@@ -847,7 +847,7 @@ impl AppState {
             {
                 loaded.suggestions.input.push(c);
                 loaded.suggestions.parse_error = None;
-                loaded.suggestions.outcome = None;
+                preview_suggestion(loaded);
             }
             _ => {}
         }
@@ -954,6 +954,26 @@ fn run_suggestion(loaded: &mut LoadedState) {
                         SuggestionOutcome::Unreachable { max_freeable_bytes }
                     }
                 });
+        }
+    }
+}
+
+/// Update the optimizer result as the user types when the target is valid;
+/// incomplete inputs stay quiet until Enter reports a parse error.
+fn preview_suggestion(loaded: &mut LoadedState) {
+    match parse_byte_target(&loaded.suggestions.input) {
+        Ok(target) => {
+            loaded.suggestions.parse_error = None;
+            loaded.suggestions.outcome =
+                Some(match fewest_snapshots_to_free(&loaded.index, target) {
+                    Ok(suggestion) => SuggestionOutcome::Success(suggestion),
+                    Err(OptimizeError::Unreachable { max_freeable_bytes }) => {
+                        SuggestionOutcome::Unreachable { max_freeable_bytes }
+                    }
+                });
+        }
+        Err(_) => {
+            loaded.suggestions.outcome = None;
         }
     }
 }
@@ -1474,6 +1494,41 @@ mod tests {
             }
             other => panic!("expected success after t, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn suggestions_preview_updates_live_while_typing() {
+        let mut state = loaded_state(IndexSource::Stdin);
+        state.handle_key(key(KeyCode::Char('3')));
+        for c in "2048 B".chars() {
+            state.handle_key(key(KeyCode::Char(c)));
+        }
+        let loaded = state.loaded.as_ref().unwrap();
+        let outcome = loaded.suggestions.outcome.as_ref().expect("live result");
+        match outcome {
+            SuggestionOutcome::Success(suggestion) => {
+                assert_eq!(suggestion.freed_bytes, 2048);
+                assert!(suggestion.exact);
+            }
+            other => panic!("expected live success, got {other:?}"),
+        }
+        assert!(loaded.suggestions.parse_error.is_none());
+
+        // Incomplete input stays quiet while typing; Enter reports the error.
+        state.handle_key(key(KeyCode::Char('x')));
+        let loaded = state.loaded.as_ref().unwrap();
+        assert!(loaded.suggestions.outcome.is_none());
+        assert!(loaded.suggestions.parse_error.is_none());
+        state.handle_key(key(KeyCode::Enter));
+        assert!(
+            state
+                .loaded
+                .as_ref()
+                .unwrap()
+                .suggestions
+                .parse_error
+                .is_some()
+        );
     }
 
     #[test]

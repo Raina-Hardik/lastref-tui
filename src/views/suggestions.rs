@@ -1,4 +1,4 @@
-//! Suggestions view: target input and optimizer results.
+//! Suggestions view: centered target card with live optimizer results.
 
 use std::collections::BTreeSet;
 
@@ -6,50 +6,57 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 
 use crate::app::{LoadedState, SuggestionOutcome};
 use crate::format::{format_bytes, sanitize_text};
 use crate::model_view::LogicalSnapshot;
+use crate::views::{centered_rect, theme};
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let index = &loaded.index;
     let suggestions = &loaded.suggestions;
-    let mut lines: Vec<Line> = Vec::new();
+    let width = area.width.saturating_sub(4).clamp(64, 84).min(area.width);
+    let content_width = width.saturating_sub(2) as usize;
 
+    let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
-        "Suggestions: fewest snapshots to free a target",
+        "Target to free:",
         Style::new().add_modifier(Modifier::BOLD),
     )));
-    lines.push(Line::raw(""));
-    lines.push(Line::from("Target to free:"));
     lines.push(Line::from(Span::styled(
-        format!("> {}_", sanitize_text(&suggestions.input)),
-        Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+        format!("  > {}_", sanitize_text(&suggestions.input)),
+        theme::selected_row(),
     )));
-    lines.push(Line::from(
+    lines.push(Line::from(Span::styled(
         "Units are binary: B, K/KiB, M/MiB, G/GiB, T/TiB (1 KiB = 1024 B).",
-    ));
+        theme::muted(),
+    )));
     if let Some(error) = &suggestions.parse_error {
         lines.push(Line::from(Span::styled(
             format!("! {}", sanitize_text(error)),
-            Style::new().add_modifier(Modifier::BOLD),
+            theme::error(),
         )));
     }
     lines.push(Line::raw(""));
-
     let max_freeable = index.freed_bytes(index.snapshot_root_ids());
-    lines.push(Line::from(format!(
-        "Max freeable by deleting all snapshots: {}",
-        format_bytes(max_freeable)
+    lines.push(Line::from(vec![
+        Span::styled("Max freeable  ", theme::muted()),
+        Span::styled(format_bytes(max_freeable), theme::warn()),
+    ]));
+    lines.push(Line::from(Span::styled(
+        "─".repeat(content_width),
+        theme::inactive_border(),
     )));
-    lines.push(Line::raw(""));
 
     match &suggestions.outcome {
         None => {
-            lines.push(Line::from(
-                "Enter a target and press Enter to run the optimizer.",
-            ));
+            let message = if suggestions.input.trim().is_empty() {
+                "Type a target to see the fewest snapshots to free."
+            } else {
+                "Keep typing a target (for example '10 GiB')…"
+            };
+            lines.push(Line::from(Span::styled(message, theme::muted())));
         }
         Some(SuggestionOutcome::Success(suggestion)) => {
             let suggested: BTreeSet<u64> = suggestion.snapshot_root_ids.iter().copied().collect();
@@ -63,21 +70,35 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
                         .any(|root| suggested.contains(&root.root_id))
                 })
                 .collect();
-            let exact_label = if suggestion.exact {
-                "exact"
+            let exact_style = if suggestion.exact {
+                theme::success()
             } else {
-                "approximate — search budget exhausted"
+                theme::warn()
             };
-            lines.push(Line::from(Span::styled(
-                format!(
-                    "Suggestion: {} root id(s) in {} logical snapshot(s), frees {} — {}",
-                    suggestion.snapshot_root_ids.len(),
-                    logical.len(),
-                    format_bytes(suggestion.freed_bytes),
-                    exact_label,
+            let base_spans = vec![
+                Span::styled(" Frees ", theme::muted()),
+                Span::styled(format_bytes(suggestion.freed_bytes), theme::success()),
+                Span::styled(
+                    format!(
+                        "  ·  {} root(s)  ·  {} logical snapshot(s)  ",
+                        suggestion.snapshot_root_ids.len(),
+                        logical.len()
+                    ),
+                    theme::muted(),
                 ),
-                Style::new().add_modifier(Modifier::BOLD),
-            )));
+            ];
+            if suggestion.exact {
+                let mut spans = base_spans;
+                spans.push(Span::styled(" — exact ", exact_style));
+                lines.push(Line::from(spans));
+            } else {
+                lines.push(Line::from(base_spans));
+                lines.push(Line::from(Span::styled(
+                    " — approximate — search budget exhausted ",
+                    exact_style,
+                )));
+            }
+            lines.push(Line::raw(""));
             for item in logical {
                 let selected_count = item
                     .roots
@@ -86,25 +107,33 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
                     .count();
                 let note = if selected_count < item.roots.len() {
                     format!(
-                        " (partial: {} of {} roots)",
+                        "  (partial: {} of {} roots)",
                         selected_count,
                         item.roots.len()
                     )
                 } else if item.roots.len() > 1 {
-                    format!(" ({} roots)", item.roots.len())
+                    format!("  ({} roots)", item.roots.len())
                 } else {
                     String::new()
                 };
-                lines.push(Line::from(format!(
-                    "  - {} [{}]{}",
-                    sanitize_text(&item.display_name),
-                    sanitize_text(&item.manager_label()),
-                    note
-                )));
+                lines.push(Line::from(vec![
+                    Span::styled("  ● ", theme::accent()),
+                    Span::styled(
+                        sanitize_text(&item.display_name),
+                        Style::new().add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!("  [{}]", sanitize_text(&item.manager_label())),
+                        theme::muted(),
+                    ),
+                    Span::raw(note),
+                ]));
             }
-            lines.push(Line::from(
+            lines.push(Line::raw(""));
+            lines.push(Line::from(Span::styled(
                 "Press y to apply this selection to the timeline.",
-            ));
+                theme::accent(),
+            )));
         }
         Some(SuggestionOutcome::Unreachable { max_freeable_bytes }) => {
             lines.push(Line::from(Span::styled(
@@ -112,18 +141,27 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
                     "Target is unreachable: deleting all snapshots frees at most {}.",
                     format_bytes(*max_freeable_bytes)
                 ),
-                Style::new().add_modifier(Modifier::BOLD),
+                theme::warn(),
             )));
+            lines.push(Line::raw(""));
             lines.push(Line::from(
-                "Press t to set the target to the maximum freeable size.",
+                "Press t to set the target to the maximum freeable size and rerun.",
             ));
         }
     }
 
-    let block = Block::bordered().title(" Suggestions ");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    let height = (lines.len() as u16 + 2).clamp(8, area.height.min(24));
+    let popup = centered_rect(width, height, area);
+    let block = theme::panel(
+        Line::from(vec![
+            Span::styled(" Suggestions ", theme::accent()),
+            Span::styled("fewest snapshots to free a target ", theme::muted()),
+        ]),
+        true,
+    );
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 #[cfg(test)]
@@ -156,11 +194,12 @@ mod tests {
     fn suggestions_empty_state_and_max_freeable() {
         let state = suggestions_state("", None);
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("Suggestions: fewest snapshots to free a target"));
+        assert!(text.contains("Suggestions"));
         assert!(text.contains("Target to free:"));
         assert!(text.contains("Units are binary"));
-        assert!(text.contains("Max freeable by deleting all snapshots: 6.0 KiB"));
-        assert!(text.contains("press Enter to run"));
+        assert!(text.contains("Max freeable"));
+        assert!(text.contains("6.0 KiB"));
+        assert!(text.contains("Type a target"));
     }
 
     #[test]
@@ -174,7 +213,7 @@ mod tests {
             crossterm::event::KeyModifiers::NONE,
         ));
         let text = render_screen(&state, 80, 24);
-        assert!(text.contains("— exact"));
+        assert!(text.contains("— exact"), "{text}");
         assert!(text.contains("Press y to apply"));
         assert!(text.contains("snapper/root"));
     }
@@ -220,10 +259,12 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_fit_minimum_size() {
+    fn suggestions_fit_minimum_size_and_center_on_wide() {
         let state = suggestions_state("10 GiB", None);
-        let text = render_screen(&state, MIN_WIDTH, MIN_HEIGHT);
-        assert!(text.contains("Target to free:"));
-        assert!(text.contains("Max freeable"));
+        let min = render_screen(&state, MIN_WIDTH, MIN_HEIGHT);
+        assert!(min.contains("Target to free:"));
+        assert!(min.contains("Max freeable"));
+        let wide = render_screen(&state, 150, 45);
+        assert!(wide.contains("Target to free:"));
     }
 }
