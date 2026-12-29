@@ -31,10 +31,18 @@ while the UI runs unprivileged locally or over SSH.
 - Linux only: glibc and musl (including Alpine), x86_64 and aarch64.
 - Minimum terminal size 80×24 (smaller terminals show a clear message).
 
+## Install
+
+```bash
+cargo install lastref-tui
+```
+
 ## Status
 
-v0.4.3: README screenshots, clearer bucket entry labels (`snap 1`, `live /`),
-and a shorter Free space apply hint that fits on one line. v0.4.2 added
+v0.4.4: published on crates.io; depends on `lastref-core = "0.5.0"` from
+crates.io and publishes from CI on release tags. v0.4.3 added README
+screenshots, clearer bucket entry labels (`snap 1`, `live /`), and a shorter
+Free space apply hint that fits on one line. v0.4.2 added
 lenient size units — `3kb`, `3KB`, `3KiB`, `3k` all work and mean binary KiB
 (1 KB = 1 KiB = 1024 B); examples use common `MB/GB/TB` spelling. v0.4.1
 clarified the “Free space” screen — renamed tab and plain-language flow for
@@ -53,6 +61,8 @@ terminal setup/restore. Minimum terminal 80×24.
 ## Build and run
 
 ```bash
+cargo install lastref-tui     # from crates.io
+# or build locally:
 cargo build --release
 # binary at target/release/lastref-tui
 

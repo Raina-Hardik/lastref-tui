@@ -211,6 +211,17 @@
 - This is the core optimizer in the UI: it chooses the fewest snapshots whose
   deletion frees at least the requested target using shared-extent accounting.
 
+## 2026-12-30 — crates.io publishing (v0.4.4)
+
+- `lastref-core` v0.5.0 is published on crates.io; `lastref-tui` now depends
+  on `lastref-core = "0.5.0"` from the registry instead of the git tag.
+- `.github/workflows/release.yml` validates that the tag (or manual-dispatch
+  input version) matches `Cargo.toml`, runs CI, creates the GitHub release on
+  tags, and runs `cargo publish --locked` using the `CARGO_REGISTRY_TOKEN`
+  repository secret. `workflow_dispatch` exists for re-publishing a version
+  whose tag already exists (used for core v0.5.0).
+- Version bumped to 0.4.4 and published via tag `v0.4.4`.
+
 ## 2026-12-29 — Screenshots and bucket label polish (v0.4.3)
 
 - Added README screenshots generated deterministically from the actual TUI

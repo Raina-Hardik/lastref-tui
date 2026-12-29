@@ -649,7 +649,8 @@ checksum = "bf36173d4167ed999940f804952e6b08197cae5ad5d572eb4db150ce8ad5d58f"
 [[package]]
 name = "lastref-core"
 version = "0.5.0"
-source = "git+https://github.com/Raina-Hardik/lastref-core?tag=v0.5.0#4b7363cd22237f33712223c478d8ca3d2778f5cb"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb56cea78395261fa9de6dd6effc923d91e5fa3ec408a30dfa54bc6a99b1a254"
 dependencies = [
  "clap",
  "libc",
@@ -659,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "lastref-tui"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "clap",
  "crossterm",
