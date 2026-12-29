@@ -12,6 +12,7 @@ while the UI runs unprivileged locally or over SSH.
 - Opening view splits used space into live files, data held by one snapshot,
   data shared between snapshots, and whatever the scan cannot explain.
 - Snapshot timeline with a live total for the selected snapshots.
+- Suggestions: find the fewest snapshots that free a target amount.
 - Read-only. It shows the command to delete snapshots instead of running it.
 - Reads lastref index v2 (and legacy v1 through lastref-core) from a local
   path or stdin (`-`).
@@ -19,11 +20,10 @@ while the UI runs unprivileged locally or over SSH.
 
 ## Status
 
-v0.1.0 is in development. T0 is implemented: index loading from a path or
-stdin, an open prompt with recent paths under XDG state, header metadata with
-stale badge, help overlay, reload, and terminal setup/restore with a panic
-hook. The opening view, timeline selection, delete-command modal, and
-suggestions land in T1–T3.
+v0.1.0: opening view, timeline multi-selection, read-only delete-command
+modal, suggestions via the core optimizer, open prompt with recent paths,
+help overlay, reload, stale/inconsistent warnings, and safe terminal
+setup/restore.
 
 ## Build and run
 
@@ -41,17 +41,28 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 ./target/release/lastref-tui
 ```
 
-Keys (T0):
+## Keys
 
+- Views: `1` why is the disk full, `2` timeline, `3` suggestions,
+  `Tab`/`BackTab` cycle.
+- Timeline: arrows or `h/j/k/l` move focus, `PgUp/PgDn`, `Home/End`;
+  `Space`/`Enter` toggle the focused snapshot; `a` select all, `c` clear,
+  `i` invert.
+- `d`: read-only delete commands for the current selection (never executed).
+- Suggestions: type a target (`B`, `K/KiB`, `M/MiB`, `G/GiB`, `T/TiB`, binary
+  units; `KB/MB/GB/TB` are rejected as ambiguous), `Enter` run, `y` apply to
+  the timeline, `t` set the target to the maximum when unreachable, `Esc`
+  back to the timeline.
 - `o` open another index, `r` reload the current file, `?` help,
   `q` or `Ctrl-C` quit.
-- In the open prompt: `Enter` load, `Tab` cycle recent paths, `Backspace`
-  edit, `Esc` cancel.
+- Open prompt: `Enter` load, `Tab` cycle recent paths, `Backspace` edit,
+  `Esc` cancel.
 
 ## Roadmap
 
-- **v0.1.0** — opening view, timeline multi-selection with live freed total,
-  read-only delete-command modal, suggestions via the core optimizer.
+- **v0.1.0** (this release) — opening view, timeline multi-selection with live
+  freed total, read-only delete-command modal, suggestions via the core
+  optimizer.
 - **v0.2.0** — per-file/folder detail view over core v0.5 `FileDetail`
   records, plus real-index polish.
 - **Later (candidates)** — timeline filter/search, snapshot comparison,
@@ -60,7 +71,8 @@ Keys (T0):
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Decisions are recorded in
-[docs/decisions.md](docs/decisions.md).
+[docs/decisions.md](docs/decisions.md) and validation notes in
+[docs/proof.md](docs/proof.md).
 
 ## License
 

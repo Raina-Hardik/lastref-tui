@@ -37,3 +37,37 @@
   strings are verified and locked by tests in T1.
 - **Clipboard:** none in v0.1.0; command modal text is selectable in the
   terminal. OSC52 is a later option.
+
+## 2026-12-29 — T1–T3 views and behavior
+
+- **Opening buckets:** groups with any live-root owner count as live data
+  (including mixed live + snapshot groups); all-snapshot groups with one owner
+  are one-snapshot data; two or more owners are shared-snapshot data;
+  unexplained comes from totals. The view shows `bucket_sum == data_used` and
+  surfaces a warning when inconsistent (stale indexes).
+- **Logical snapshots:** Snapper entries are one item each. Timeshift entries
+  group by `(config, display_name, timestamp)` so consistent multi-root
+  snapshots collapse and inconsistent timestamps stay separate. Items sort by
+  parsed RFC 3339 timestamp ascending (nanoseconds included, offsets
+  normalized), then fallback display name/key for entries without a timestamp.
+- **Selection:** state is a `BTreeSet<u64>` of snapshot root ids. Toggling a
+  logical snapshot selects/clears all its roots; partial root sets show `[~]`
+  and are completed on toggle. `a` selects all, `c` clears, `i` inverts
+  root-level membership. Freed/remaining bytes always call core
+  `Index::freed_bytes` / `freed_metadata_bytes`.
+- **Suggestions keys:** the target input is a text-input mode, so digits,
+  `q`, `?`, etc. type characters instead of switching views/quitting; `Esc`
+  returns to the timeline, `Tab`/`BackTab` switch views, `Enter` runs, `y`
+  applies a success selection, and `t` fills the maximum when the outcome is
+  unreachable. Ctrl-C still quits everywhere.
+- **Partial Timeshift selections:** `timeshift --delete --snapshot <name>`
+  deletes all roots of a logical snapshot, so it is only suggested when all
+  roots are selected. Partial selections are listed with a warning and
+  covered by the manager-independent subvolume command section.
+- **Layout:** responsive single-line header uses full UUID/timestamp when it
+  fits (it fits exactly at 80 columns with a stale badge) and a compact
+  shortened UUID/date below that; footers are sized to fit 80 columns; help
+  and the command modal fit inside the 60×16 minimum terminal.
+- **Notices:** reload/open errors and informational messages use one row
+  between the header and body, keeping the status line for live selection
+  math.

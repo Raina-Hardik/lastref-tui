@@ -1,0 +1,976 @@
+//! Pure view-model logic derived from a `lastref-core` [`Index`].
+//!
+//! Everything here is independent of terminal rendering so it can be tested
+//! exhaustively.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use lastref_core::Index;
+
+/// Opening-view buckets derived from index groups and totals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpeningBuckets {
+    /// Data in groups with at least one live-root owner.
+    pub live_bytes: u64,
+    /// Data in groups whose only owner is one snapshot root.
+    pub one_snapshot_bytes: u64,
+    /// Data in groups whose owners are two or more snapshot roots.
+    pub shared_snapshot_bytes: u64,
+    /// Data bytes the scan could not account for.
+    pub unexplained_data_bytes: u64,
+    /// Metadata bytes reported used by the filesystem.
+    pub metadata_used_bytes: u64,
+    /// System bytes reported used by the filesystem.
+    pub system_used_bytes: u64,
+    /// Total data bytes reported used by the filesystem.
+    pub data_used_bytes: u64,
+    /// Total data bytes accounted for in groups.
+    pub accounted_data_bytes: u64,
+    /// Sum of the four data buckets.
+    pub bucket_sum: u64,
+    /// True when the four buckets sum exactly to `data_used_bytes`.
+    pub consistent: bool,
+}
+
+impl OpeningBuckets {
+    /// Sum of the four data buckets (saturating).
+    pub fn total_buckets(&self) -> u64 {
+        self.bucket_sum
+    }
+}
+
+/// Compute the opening-view buckets from an index.
+pub fn opening_buckets(index: &Index) -> OpeningBuckets {
+    let live_roots: BTreeSet<u64> = index.live_roots.iter().map(|root| root.root_id).collect();
+    let snapshot_roots = index.snapshot_root_ids();
+
+    let mut live_bytes = 0u64;
+    let mut one_snapshot_bytes = 0u64;
+    let mut shared_snapshot_bytes = 0u64;
+
+    for group in &index.groups {
+        if group.owners.is_empty() {
+            continue;
+        }
+        if group.owners.iter().any(|owner| live_roots.contains(owner)) {
+            live_bytes = live_bytes.saturating_add(group.bytes);
+        } else if group
+            .owners
+            .iter()
+            .all(|owner| snapshot_roots.contains(owner))
+        {
+            if group.owners.len() == 1 {
+                one_snapshot_bytes = one_snapshot_bytes.saturating_add(group.bytes);
+            } else {
+                shared_snapshot_bytes = shared_snapshot_bytes.saturating_add(group.bytes);
+            }
+        }
+    }
+
+    let unexplained_data_bytes = index.totals.unexplained_data_bytes;
+    let bucket_sum = live_bytes
+        .saturating_add(one_snapshot_bytes)
+        .saturating_add(shared_snapshot_bytes)
+        .saturating_add(unexplained_data_bytes);
+
+    OpeningBuckets {
+        live_bytes,
+        one_snapshot_bytes,
+        shared_snapshot_bytes,
+        unexplained_data_bytes,
+        metadata_used_bytes: index.totals.metadata_used_bytes,
+        system_used_bytes: index.totals.system_used_bytes,
+        data_used_bytes: index.totals.data_used_bytes,
+        accounted_data_bytes: index.totals.accounted_data_bytes,
+        bucket_sum,
+        consistent: bucket_sum == index.totals.data_used_bytes,
+    }
+}
+
+/// One root belonging to a logical snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotRoot {
+    /// Btrfs root id.
+    pub root_id: u64,
+    /// Absolute subvolume path as discovered by the scan.
+    pub path: String,
+}
+
+/// A logical snapshot shown as one timeline item.
+///
+/// Snapper snapshots are one item each. Timeshift entries sharing the same
+/// `(config, display_name, timestamp)` collapse into one logical snapshot with
+/// multiple root ids.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogicalSnapshot {
+    /// Stable identity key used for deterministic tie-breaking.
+    pub key: String,
+    /// Snapshot manager name.
+    pub manager: String,
+    /// Manager config name, when present.
+    pub config: Option<String>,
+    /// Human-readable display name.
+    pub display_name: String,
+    /// Snapshot timestamp string, when present.
+    pub timestamp: Option<String>,
+    /// Snapshot description, when present.
+    pub description: Option<String>,
+    /// Root ids and paths participating in this logical snapshot.
+    pub roots: Vec<SnapshotRoot>,
+}
+
+impl LogicalSnapshot {
+    /// Iterate over this logical snapshot's root ids.
+    pub fn root_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.roots.iter().map(|root| root.root_id)
+    }
+
+    /// True when every root of this logical snapshot is selected.
+    pub fn is_fully_selected(&self, selection: &BTreeSet<u64>) -> bool {
+        !self.roots.is_empty()
+            && self
+                .roots
+                .iter()
+                .all(|root| selection.contains(&root.root_id))
+    }
+
+    /// True when some but not all roots are selected.
+    pub fn is_partially_selected(&self, selection: &BTreeSet<u64>) -> bool {
+        self.roots
+            .iter()
+            .any(|root| selection.contains(&root.root_id))
+            && !self.is_fully_selected(selection)
+    }
+
+    /// Manager/config label for display.
+    pub fn manager_label(&self) -> String {
+        match &self.config {
+            Some(config) => format!("{}/{}", self.manager, config),
+            None => self.manager.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum GroupKey {
+    Single {
+        id: String,
+        root_id: u64,
+    },
+    Timeshift {
+        config: Option<String>,
+        display_name: String,
+        timestamp: Option<String>,
+    },
+}
+
+fn group_key(snapshot: &lastref_core::Snapshot) -> GroupKey {
+    if snapshot.manager == "timeshift" {
+        GroupKey::Timeshift {
+            config: snapshot.config.clone(),
+            display_name: snapshot.display_name.clone(),
+            timestamp: snapshot.timestamp.clone(),
+        }
+    } else {
+        GroupKey::Single {
+            id: snapshot.id.clone(),
+            root_id: snapshot.root_id,
+        }
+    }
+}
+
+fn key_string(key: &GroupKey) -> String {
+    match key {
+        GroupKey::Single { id, root_id } => format!("snapshot:{id}:{root_id}"),
+        GroupKey::Timeshift {
+            config,
+            display_name,
+            timestamp,
+        } => format!(
+            "timeshift:{}:{}:{}",
+            config.as_deref().unwrap_or(""),
+            display_name,
+            timestamp.as_deref().unwrap_or("")
+        ),
+    }
+}
+
+fn numeric_name(display_name: &str) -> i64 {
+    display_name.trim().parse::<i64>().unwrap_or(i64::MAX)
+}
+
+fn sort_key(item: &LogicalSnapshot) -> (u8, i64, u32, i64, String, String) {
+    match item.timestamp.as_deref().and_then(parse_rfc3339_utc) {
+        Some((seconds, nanos)) => (
+            0,
+            seconds,
+            nanos,
+            numeric_name(&item.display_name),
+            item.display_name.clone(),
+            item.key.clone(),
+        ),
+        None => (
+            1,
+            0,
+            0,
+            numeric_name(&item.display_name),
+            item.display_name.clone(),
+            item.key.clone(),
+        ),
+    }
+}
+
+/// Build logical timeline items sorted deterministically.
+///
+/// Snapshots with a parseable RFC 3339 timestamp sort chronologically first
+/// (oldest first). Snapshots without one sort after them by numeric display
+/// name, display name, and stable key.
+pub fn logical_snapshots(index: &Index) -> Vec<LogicalSnapshot> {
+    let mut grouped: BTreeMap<GroupKey, Vec<&lastref_core::Snapshot>> = BTreeMap::new();
+    for snapshot in &index.snapshots {
+        grouped
+            .entry(group_key(snapshot))
+            .or_default()
+            .push(snapshot);
+    }
+
+    let mut items: Vec<LogicalSnapshot> = grouped
+        .into_iter()
+        .map(|(key, mut snapshots)| {
+            snapshots.sort_by(|a, b| {
+                a.root_id
+                    .cmp(&b.root_id)
+                    .then_with(|| a.path.cmp(&b.path))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            let first = snapshots[0];
+            let description = snapshots
+                .iter()
+                .filter_map(|snapshot| snapshot.description.as_deref())
+                .map(str::trim)
+                .find(|text| !text.is_empty())
+                .map(str::to_string);
+            LogicalSnapshot {
+                key: key_string(&key),
+                manager: first.manager.clone(),
+                config: first.config.clone(),
+                display_name: first.display_name.clone(),
+                timestamp: first.timestamp.clone(),
+                description,
+                roots: snapshots
+                    .iter()
+                    .map(|snapshot| SnapshotRoot {
+                        root_id: snapshot.root_id,
+                        path: snapshot.path.clone(),
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+
+    items.sort_by_key(sort_key);
+    items
+}
+
+/// Toggle a logical snapshot: fully selected removes all its roots, otherwise
+/// selects all of its roots (including completing a partial selection).
+pub fn toggle_logical(selection: &mut BTreeSet<u64>, item: &LogicalSnapshot) {
+    if item.is_fully_selected(selection) {
+        for root in &item.roots {
+            selection.remove(&root.root_id);
+        }
+    } else {
+        for root in &item.roots {
+            selection.insert(root.root_id);
+        }
+    }
+}
+
+/// Invert every root in the timeline: selected roots become unselected and
+/// unselected roots become selected.
+pub fn invert_selection(selection: &mut BTreeSet<u64>, items: &[LogicalSnapshot]) {
+    for item in items {
+        for root in &item.roots {
+            if !selection.remove(&root.root_id) {
+                selection.insert(root.root_id);
+            }
+        }
+    }
+}
+
+/// Select or clear all roots in the timeline.
+pub fn set_all_selected(selection: &mut BTreeSet<u64>, items: &[LogicalSnapshot], selected: bool) {
+    selection.clear();
+    if selected {
+        for item in items {
+            for root in &item.roots {
+                selection.insert(root.root_id);
+            }
+        }
+    }
+}
+
+/// A generated read-only Timeshift delete command and the roots it covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimeshiftCommand {
+    /// Logical snapshot display name.
+    pub display_name: String,
+    /// Suggested command string.
+    pub command: String,
+    /// Root paths covered by this logical snapshot.
+    pub root_paths: Vec<String>,
+}
+
+/// Read-only delete command suggestions for a selection.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeleteCommands {
+    /// Suggested Snapper commands in timeline order.
+    pub snapper: Vec<String>,
+    /// Suggested Timeshift commands in timeline order (fully selected groups).
+    pub timeshift: Vec<TimeshiftCommand>,
+    /// Display names of partially selected Timeshift snapshots.
+    pub timeshift_partial: Vec<String>,
+    /// Manager-independent subvolume delete commands for selected roots.
+    pub subvolumes: Vec<String>,
+}
+
+/// Generate deterministic read-only delete suggestions for selected root ids.
+pub fn delete_commands(index: &Index, selection: &BTreeSet<u64>) -> DeleteCommands {
+    let items = logical_snapshots(index);
+    let snapshot_roots = index.snapshot_root_ids();
+    let selected: BTreeSet<u64> = selection
+        .iter()
+        .copied()
+        .filter(|root_id| snapshot_roots.contains(root_id))
+        .collect();
+    let snapshots_by_root: BTreeMap<u64, &lastref_core::Snapshot> = index
+        .snapshots
+        .iter()
+        .map(|snapshot| (snapshot.root_id, snapshot))
+        .collect();
+
+    let mut commands = DeleteCommands::default();
+
+    for item in &items {
+        let selected_here: Vec<u64> = item
+            .roots
+            .iter()
+            .filter(|root| selected.contains(&root.root_id))
+            .map(|root| root.root_id)
+            .collect();
+        if selected_here.is_empty() {
+            continue;
+        }
+        let full = selected_here.len() == item.roots.len();
+
+        if item.manager == "timeshift" {
+            if full {
+                let root_paths = item.roots.iter().map(|root| root.path.clone()).collect();
+                commands.timeshift.push(TimeshiftCommand {
+                    display_name: item.display_name.clone(),
+                    command: format!(
+                        "sudo timeshift --delete --snapshot {}",
+                        shell_quote(&item.display_name)
+                    ),
+                    root_paths,
+                });
+            } else {
+                commands.timeshift_partial.push(item.display_name.clone());
+            }
+        } else if item.manager == "snapper" {
+            for root_id in &selected_here {
+                if let Some(snapshot) = snapshots_by_root.get(root_id) {
+                    let display_name = shell_quote(&snapshot.display_name);
+                    if let Some(config) = &snapshot.config {
+                        commands.snapper.push(format!(
+                            "sudo snapper -c {} delete {}",
+                            shell_quote(config),
+                            display_name
+                        ));
+                    } else if snapshot.display_name.trim().parse::<u64>().is_ok() {
+                        commands
+                            .snapper
+                            .push(format!("sudo snapper delete {display_name}"));
+                    }
+                }
+            }
+        }
+
+        for root in &item.roots {
+            if selected.contains(&root.root_id) {
+                commands.subvolumes.push(format!(
+                    "sudo btrfs subvolume delete {}",
+                    shell_quote(&root.path)
+                ));
+            }
+        }
+    }
+
+    commands.subvolumes.sort();
+    commands.subvolumes.dedup();
+    commands
+}
+
+/// Quote an argument for a POSIX shell when needed.
+pub fn shell_quote(value: &str) -> String {
+    let safe = !value.is_empty()
+        && !value.starts_with('-')
+        && value.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '/' | '.' | '_' | '-' | ':' | '@' | '%' | '+' | '=' | ',')
+        });
+    if safe {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+/// Parse an RFC 3339 timestamp into `(unix_seconds, nanoseconds)`.
+fn parse_rfc3339_utc(raw: &str) -> Option<(i64, u32)> {
+    let text = raw.trim();
+    let bytes = text.as_bytes();
+    if bytes.len() < 20 {
+        return None;
+    }
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !matches!(bytes[10], b'T' | b't' | b' ')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let year = parse_digits(&text[0..4])? as i64;
+    let month = parse_digits(&text[5..7])?;
+    let day = parse_digits(&text[8..10])?;
+    let hour = parse_digits(&text[11..13])?;
+    let minute = parse_digits(&text[14..16])?;
+    let second = parse_digits(&text[17..19])?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+
+    let mut index = 19usize;
+    let mut nanos = 0u32;
+    if index < bytes.len() && bytes[index] == b'.' {
+        index += 1;
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == start {
+            return None;
+        }
+        let digits = &text[start..index];
+        let keep = digits.len().min(9);
+        let mut value: u32 = digits[..keep].parse().ok()?;
+        for _ in keep..9 {
+            value = value.checked_mul(10)?;
+        }
+        nanos = value;
+    }
+
+    if index >= bytes.len() {
+        return None;
+    }
+    let offset_seconds: i64 = if matches!(bytes[index], b'Z' | b'z') {
+        index += 1;
+        0
+    } else if matches!(bytes[index], b'+' | b'-') {
+        let sign = if bytes[index] == b'-' { -1 } else { 1 };
+        index += 1;
+        if index + 5 > bytes.len() || bytes[index + 2] != b':' {
+            return None;
+        }
+        let offset_hour = parse_digits(&text[index..index + 2])? as i64;
+        let offset_minute = parse_digits(&text[index + 3..index + 5])? as i64;
+        if offset_hour > 23 || offset_minute > 59 {
+            return None;
+        }
+        index += 5;
+        sign * (offset_hour * 3600 + offset_minute * 60)
+    } else {
+        return None;
+    };
+    if index != bytes.len() {
+        return None;
+    }
+
+    let days = days_from_civil(year, month, day);
+    let seconds =
+        days * 86_400 + i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second.min(59))
+            - offset_seconds;
+    Some((seconds, nanos))
+}
+
+fn parse_digits(text: &str) -> Option<u32> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let month_index = if month > 2 { month - 3 } else { month + 9 } as i64;
+    let doy = (153 * month_index + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lastref_core::{Filesystem, LiveRoot, Snapshot, Totals};
+
+    const V2_FIXTURE: &str = include_str!("../tests/fixtures/snapper-v2.jsonl");
+
+    fn fixture() -> Index {
+        lastref_core::read_index_str(V2_FIXTURE).unwrap()
+    }
+
+    fn snapshot(
+        id: &str,
+        root_id: u64,
+        manager: &str,
+        config: Option<&str>,
+        display_name: &str,
+        timestamp: Option<&str>,
+        path: &str,
+    ) -> Snapshot {
+        Snapshot {
+            id: id.to_string(),
+            root_id,
+            parent_root_id: None,
+            source_root_id: None,
+            parent_uuid: None,
+            path: path.to_string(),
+            manager: manager.to_string(),
+            config: config.map(str::to_string),
+            display_name: display_name.to_string(),
+            timestamp: timestamp.map(str::to_string),
+            description: None,
+        }
+    }
+
+    fn empty_index(snapshots: Vec<Snapshot>, live_roots: Vec<LiveRoot>) -> Index {
+        Index {
+            scanned_at: "2026-12-29T12:00:00Z".to_string(),
+            filesystem: Filesystem {
+                uuid: "11111111-2222-3333-4444-555555555555".to_string(),
+                mountpoint: "/".to_string(),
+                generation_start: 1,
+                generation_end: 1,
+                stale: false,
+            },
+            snapshots,
+            live_roots,
+            totals: Totals::default(),
+            groups: Vec::new(),
+            metadata_groups: Vec::new(),
+            files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn opening_buckets_for_fixture_match_totals() {
+        let buckets = opening_buckets(&fixture());
+        assert_eq!(buckets.live_bytes, 6144);
+        assert_eq!(buckets.one_snapshot_bytes, 2048);
+        assert_eq!(buckets.shared_snapshot_bytes, 4096);
+        assert_eq!(buckets.unexplained_data_bytes, 4096);
+        assert_eq!(buckets.bucket_sum, 16384);
+        assert_eq!(buckets.data_used_bytes, 16384);
+        assert_eq!(buckets.accounted_data_bytes, 12288);
+        assert!(buckets.consistent);
+        assert_eq!(buckets.metadata_used_bytes, 8192);
+        assert_eq!(buckets.system_used_bytes, 64);
+    }
+
+    #[test]
+    fn opening_buckets_detect_inconsistent_stale_totals() {
+        let mut index = fixture();
+        index.filesystem.stale = true;
+        index.totals.data_used_bytes += 100;
+        let buckets = opening_buckets(&index);
+        assert_eq!(buckets.bucket_sum, 16384);
+        assert_eq!(buckets.data_used_bytes, 16484);
+        assert!(!buckets.consistent);
+    }
+
+    #[test]
+    fn opening_buckets_handle_empty_index() {
+        let buckets = opening_buckets(&empty_index(Vec::new(), Vec::new()));
+        assert_eq!(buckets.bucket_sum, 0);
+        assert_eq!(buckets.data_used_bytes, 0);
+        assert!(buckets.consistent);
+    }
+
+    #[test]
+    fn logical_snapshots_for_snapper_fixture_are_sorted() {
+        let items = logical_snapshots(&fixture());
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].display_name, "1");
+        assert_eq!(items[0].root_ids().collect::<Vec<_>>(), vec![257]);
+        assert_eq!(items[1].display_name, "2");
+        assert_eq!(items[0].manager_label(), "snapper/root");
+    }
+
+    #[test]
+    fn timeshift_multi_root_snapshots_are_grouped() {
+        let index = empty_index(
+            vec![
+                snapshot(
+                    "timeshift:@:2026-01-02",
+                    300,
+                    "timeshift",
+                    None,
+                    "2026-01-02_10-00-00",
+                    Some("2026-01-02T10:00:00Z"),
+                    "/timeshift-btrfs/snapshots/2026-01-02_10-00-00/@",
+                ),
+                snapshot(
+                    "timeshift:@home:2026-01-02",
+                    301,
+                    "timeshift",
+                    None,
+                    "2026-01-02_10-00-00",
+                    Some("2026-01-02T10:00:00Z"),
+                    "/timeshift-btrfs/snapshots/2026-01-02_10-00-00/@home",
+                ),
+                snapshot(
+                    "timeshift:@:2026-01-01",
+                    298,
+                    "timeshift",
+                    None,
+                    "2026-01-01_10-00-00",
+                    Some("2026-01-01T10:00:00Z"),
+                    "/timeshift-btrfs/snapshots/2026-01-01_10-00-00/@",
+                ),
+            ],
+            Vec::new(),
+        );
+        let items = logical_snapshots(&index);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].display_name, "2026-01-01_10-00-00");
+        let grouped = &items[1];
+        assert_eq!(grouped.display_name, "2026-01-02_10-00-00");
+        assert_eq!(grouped.root_ids().collect::<Vec<_>>(), vec![300, 301]);
+        assert_eq!(grouped.roots.len(), 2);
+        assert_eq!(grouped.manager, "timeshift");
+    }
+
+    #[test]
+    fn timeshift_entries_with_inconsistent_timestamps_stay_separate() {
+        let index = empty_index(
+            vec![
+                snapshot(
+                    "a",
+                    300,
+                    "timeshift",
+                    None,
+                    "same-name",
+                    Some("2026-01-02T10:00:00Z"),
+                    "/a",
+                ),
+                snapshot(
+                    "b",
+                    301,
+                    "timeshift",
+                    None,
+                    "same-name",
+                    Some("2026-01-03T10:00:00Z"),
+                    "/b",
+                ),
+            ],
+            Vec::new(),
+        );
+        let items = logical_snapshots(&index);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].root_ids().collect::<Vec<_>>(), vec![300]);
+        assert_eq!(items[1].root_ids().collect::<Vec<_>>(), vec![301]);
+    }
+
+    #[test]
+    fn missing_timestamps_fall_back_to_numeric_display_name_then_key() {
+        let index = empty_index(
+            vec![
+                snapshot("s10", 10, "snapper", Some("root"), "10", None, "/10"),
+                snapshot("s2", 2, "snapper", Some("root"), "2", None, "/2"),
+                snapshot("s1", 1, "snapper", Some("root"), "1", None, "/1"),
+                snapshot(
+                    "ts",
+                    5,
+                    "snapper",
+                    Some("root"),
+                    "ts",
+                    Some("2026-01-01T00:00:00Z"),
+                    "/ts",
+                ),
+            ],
+            Vec::new(),
+        );
+        let items = logical_snapshots(&index);
+        let names: Vec<&str> = items.iter().map(|i| i.display_name.as_str()).collect();
+        assert_eq!(names, vec!["ts", "1", "2", "10"]);
+    }
+
+    #[test]
+    fn timestamps_with_offsets_sort_chronologically() {
+        let index = empty_index(
+            vec![
+                snapshot(
+                    "later-offset",
+                    1,
+                    "snapper",
+                    Some("root"),
+                    "a",
+                    Some("2026-01-01T12:00:00+02:00"),
+                    "/a",
+                ),
+                snapshot(
+                    "earlier",
+                    2,
+                    "snapper",
+                    Some("root"),
+                    "b",
+                    Some("2026-01-01T09:00:00Z"),
+                    "/b",
+                ),
+            ],
+            Vec::new(),
+        );
+        let items = logical_snapshots(&index);
+        assert_eq!(items[0].display_name, "b");
+        assert_eq!(items[1].display_name, "a");
+    }
+
+    #[test]
+    fn parse_rfc3339_handles_offsets_and_fractions() {
+        assert_eq!(parse_rfc3339_utc("1970-01-01T00:00:00Z"), Some((0, 0)));
+        assert_eq!(
+            parse_rfc3339_utc("1970-01-01T00:00:00.5Z"),
+            Some((0, 500_000_000))
+        );
+        assert_eq!(parse_rfc3339_utc("1970-01-01T02:00:00+02:00"), Some((0, 0)));
+        assert_eq!(parse_rfc3339_utc("2026-12-29T11:30:00Z"), {
+            let expected = days_from_civil(2026, 12, 29) * 86400 + 11 * 3600 + 30 * 60;
+            Some((expected, 0))
+        });
+        assert_eq!(parse_rfc3339_utc("not a timestamp"), None);
+        assert_eq!(parse_rfc3339_utc("2026-12-29T11:30:00"), None);
+    }
+
+    #[test]
+    fn toggle_logical_selects_and_clears_all_roots() {
+        let index = empty_index(
+            vec![
+                snapshot("a", 10, "timeshift", None, "a", None, "/a"),
+                snapshot("b", 11, "timeshift", None, "a", None, "/b"),
+            ],
+            Vec::new(),
+        );
+        let items = logical_snapshots(&index);
+        let mut selection = BTreeSet::new();
+        toggle_logical(&mut selection, &items[0]);
+        assert_eq!(selection.iter().copied().collect::<Vec<_>>(), vec![10, 11]);
+        assert!(items[0].is_fully_selected(&selection));
+        assert!(!items[0].is_partially_selected(&selection));
+        toggle_logical(&mut selection, &items[0]);
+        assert!(selection.is_empty());
+    }
+
+    #[test]
+    fn partial_selection_toggle_completes_logical_snapshot() {
+        let index = empty_index(
+            vec![
+                snapshot("a", 10, "timeshift", None, "a", None, "/a"),
+                snapshot("b", 11, "timeshift", None, "a", None, "/b"),
+            ],
+            Vec::new(),
+        );
+        let items = logical_snapshots(&index);
+        let mut selection = BTreeSet::from([10]);
+        assert!(items[0].is_partially_selected(&selection));
+        assert!(!items[0].is_fully_selected(&selection));
+        toggle_logical(&mut selection, &items[0]);
+        assert_eq!(selection.iter().copied().collect::<Vec<_>>(), vec![10, 11]);
+    }
+
+    #[test]
+    fn invert_and_set_all_selection() {
+        let items = logical_snapshots(&fixture());
+        let mut selection = BTreeSet::from([257]);
+        invert_selection(&mut selection, &items);
+        assert_eq!(selection.iter().copied().collect::<Vec<_>>(), vec![258]);
+        set_all_selected(&mut selection, &items, true);
+        assert_eq!(
+            selection.iter().copied().collect::<Vec<_>>(),
+            vec![257, 258]
+        );
+        set_all_selected(&mut selection, &items, false);
+        assert!(selection.is_empty());
+    }
+
+    #[test]
+    fn delete_commands_for_snapper_selection() {
+        let index = fixture();
+        let selection = BTreeSet::from([257, 258]);
+        let commands = delete_commands(&index, &selection);
+        assert_eq!(
+            commands.snapper,
+            vec![
+                "sudo snapper -c root delete 1".to_string(),
+                "sudo snapper -c root delete 2".to_string(),
+            ]
+        );
+        assert_eq!(
+            commands.subvolumes,
+            vec![
+                "sudo btrfs subvolume delete /.snapshots/1/snapshot".to_string(),
+                "sudo btrfs subvolume delete /.snapshots/2/snapshot".to_string(),
+            ]
+        );
+        assert!(commands.timeshift.is_empty());
+    }
+
+    #[test]
+    fn delete_commands_for_timeshift_group_and_partial() {
+        let index = empty_index(
+            vec![
+                snapshot(
+                    "t1",
+                    300,
+                    "timeshift",
+                    None,
+                    "2026-01-02_10-00-00",
+                    Some("2026-01-02T10:00:00Z"),
+                    "/timeshift-btrfs/snapshots/2026-01-02_10-00-00/@",
+                ),
+                snapshot(
+                    "t2",
+                    301,
+                    "timeshift",
+                    None,
+                    "2026-01-02_10-00-00",
+                    Some("2026-01-02T10:00:00Z"),
+                    "/timeshift-btrfs/snapshots/2026-01-02_10-00-00/@home",
+                ),
+                snapshot(
+                    "t3",
+                    302,
+                    "timeshift",
+                    None,
+                    "2026-01-03_10-00-00",
+                    Some("2026-01-03T10:00:00Z"),
+                    "/timeshift-btrfs/snapshots/2026-01-03_10-00-00/@",
+                ),
+                snapshot(
+                    "t4",
+                    303,
+                    "timeshift",
+                    None,
+                    "2026-01-03_10-00-00",
+                    Some("2026-01-03T10:00:00Z"),
+                    "/timeshift-btrfs/snapshots/2026-01-03_10-00-00/@home",
+                ),
+            ],
+            Vec::new(),
+        );
+
+        let full = delete_commands(&index, &BTreeSet::from([300, 301]));
+        assert_eq!(full.timeshift.len(), 1);
+        assert_eq!(
+            full.timeshift[0].command,
+            "sudo timeshift --delete --snapshot 2026-01-02_10-00-00"
+        );
+        assert_eq!(
+            full.timeshift[0].root_paths,
+            vec![
+                "/timeshift-btrfs/snapshots/2026-01-02_10-00-00/@".to_string(),
+                "/timeshift-btrfs/snapshots/2026-01-02_10-00-00/@home".to_string(),
+            ]
+        );
+        assert_eq!(full.subvolumes.len(), 2);
+
+        let partial = delete_commands(&index, &BTreeSet::from([300, 302]));
+        assert!(partial.timeshift.is_empty());
+        assert_eq!(
+            partial.timeshift_partial,
+            vec![
+                "2026-01-02_10-00-00".to_string(),
+                "2026-01-03_10-00-00".to_string()
+            ]
+        );
+        assert_eq!(partial.subvolumes.len(), 2);
+    }
+
+    #[test]
+    fn delete_commands_ignore_live_and_unknown_root_ids() {
+        let index = fixture();
+        let selection = BTreeSet::from([256, 999, 257]);
+        let commands = delete_commands(&index, &selection);
+        assert_eq!(commands.snapper, vec!["sudo snapper -c root delete 1"]);
+        assert_eq!(commands.subvolumes.len(), 1);
+    }
+
+    #[test]
+    fn snapper_command_without_config_falls_back_to_path_when_not_numeric() {
+        let index = empty_index(
+            vec![
+                snapshot("a", 1, "snapper", None, "1", None, "/.snapshots/1/snapshot"),
+                snapshot(
+                    "b",
+                    2,
+                    "snapper",
+                    None,
+                    "daily",
+                    None,
+                    "/.snapshots/daily/snapshot",
+                ),
+            ],
+            Vec::new(),
+        );
+        let commands = delete_commands(&index, &BTreeSet::from([1, 2]));
+        assert_eq!(commands.snapper, vec!["sudo snapper delete 1"]);
+        assert_eq!(commands.subvolumes.len(), 2);
+    }
+
+    #[test]
+    fn shell_quote_handles_special_characters() {
+        assert_eq!(shell_quote("root"), "root");
+        assert_eq!(shell_quote("2026-01-02_10-00-00"), "2026-01-02_10-00-00");
+        assert_eq!(shell_quote("/a b/c"), "'/a b/c'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(shell_quote(""), "''");
+        assert_eq!(shell_quote("-rf"), "'-rf'");
+    }
+
+    #[test]
+    fn delete_commands_quote_unsafe_names() {
+        let mut snap = snapshot(
+            "a",
+            1,
+            "snapper",
+            Some("root home"),
+            "1",
+            None,
+            "/.snapshots/1/snapshot",
+        );
+        snap.description = None;
+        let index = empty_index(vec![snap], Vec::new());
+        let commands = delete_commands(&index, &BTreeSet::from([1]));
+        assert_eq!(
+            commands.snapper,
+            vec!["sudo snapper -c 'root home' delete 1"]
+        );
+    }
+}
