@@ -69,7 +69,8 @@
 - **Layout:** responsive single-line header uses full UUID/timestamp when it
   fits (it fits exactly at 80 columns with a stale badge) and a compact
   shortened UUID/date below that; footers are sized to fit 80 columns; help
-  and the command modal fit inside the 60×16 minimum terminal.
+  and the command modal fit inside the minimum terminal (80×24 since the
+  v0.2.1 polish pass).
 - **Notices:** reload/open errors and informational messages use one row
   between the header and body, keeping the status line for live selection
   math.
