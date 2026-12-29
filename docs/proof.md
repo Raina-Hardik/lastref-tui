@@ -7,11 +7,12 @@ test suite (`mise run check`).
 
 - Unit tests cover format/parse helpers, opening buckets, logical snapshot
   grouping/sorting, selection operations, delete commands, suggestions state,
-  detail aggregation/sorting/filtering/hardlinks, and `TestBackend` rendering
-  of every view/modal/empty/error/stale state at 80×24, 120×40, 60×16
-  (minimum), and 40×10 (too-small message).
+  detail aggregation/sorting/filtering/hardlinks, Unicode width/sanitization,
+  and `TestBackend` rendering of every view/modal/empty/error/stale state at
+  80×24 (minimum), 120×40, and smaller sizes showing the too-small message.
 - CLI integration tests cover `--help`, `--version`, missing/malformed paths,
-  and malformed `-` stdin input without entering the alternate screen.
+  malformed `-` stdin input, and starting with no index on a non-TTY without
+  entering the alternate screen.
 - Fixtures: Snapper v2 (`tests/fixtures/snapper-v2.jsonl`, with file detail)
   and legacy v1 (`snapper-v1.jsonl`) loaded through `lastref-core`.
 
@@ -43,8 +44,11 @@ verified terminal output/exit behavior:
   restore sequence (`leave alternate screen`/show cursor).
 - 13/13 smoke checks passed. A follow-up SMOKE run exercised detail-view key
   handling (enter view, cycle root, folder enter/up, filter edit, sort cycle,
-  quit) and exited 0 with terminal restore.
-- `mise run check` green.
+  quit) and exited 0 with terminal restore. A further polish run verified the
+  suggestions max shortcut rerun, read-only modal, Unicode/control-character
+  rendering, and resizing a 79×23 terminal to 80×24 (too-small message →
+  rendered UI, clean exit and restore).
+- `mise run check` green (129 unit + 6 CLI tests at v0.2.1).
 
 ## Detail view expectations (`snapper-v2.jsonl`)
 

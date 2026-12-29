@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 
 use crate::app::LoadedState;
+use crate::format::sanitize_text;
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     let commands = loaded.delete_commands();
@@ -15,7 +16,6 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             "Read-only suggestions: nothing is executed. Review before running; you are responsible for them.",
             Style::new().add_modifier(Modifier::BOLD),
         )),
-        Line::from("Keys: Esc/d close  j/k scroll  PgUp/PgDn scroll"),
         Line::raw(""),
     ];
 
@@ -25,7 +25,7 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             Style::new().add_modifier(Modifier::BOLD),
         )));
         for command in &commands.snapper {
-            lines.push(Line::from(format!("  {command}")));
+            lines.push(Line::from(format!("  {}", sanitize_text(command))));
         }
         lines.push(Line::raw(""));
     }
@@ -36,10 +36,10 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             Style::new().add_modifier(Modifier::BOLD),
         )));
         for command in &commands.timeshift {
-            lines.push(Line::from(format!("  {}", command.command)));
+            lines.push(Line::from(format!("  {}", sanitize_text(&command.command))));
             lines.push(Line::from(format!(
                 "  # roots: {}",
-                command.root_paths.join(", ")
+                sanitize_text(&command.root_paths.join(", "))
             )));
         }
         lines.push(Line::from(
@@ -55,7 +55,8 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         )));
         for name in &commands.timeshift_partial {
             lines.push(Line::from(format!(
-                "  # {name} is only partially selected; timeshift --delete removes all of its roots."
+                "  # {} is only partially selected; timeshift --delete removes all of its roots.",
+                sanitize_text(name)
             )));
         }
         lines.push(Line::from(
@@ -70,7 +71,7 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             Style::new().add_modifier(Modifier::BOLD),
         )));
         for command in &commands.subvolumes {
-            lines.push(Line::from(format!("  {command}")));
+            lines.push(Line::from(format!("  {}", sanitize_text(command))));
         }
     }
 
@@ -83,7 +84,9 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         height,
     };
     frame.render_widget(Clear, popup);
-    let block = Block::bordered().title(" Delete commands (read-only) ");
+    let block = Block::bordered()
+        .title(" Delete commands (read-only) | never executed ")
+        .title_bottom(Line::from(" Esc/d close  j/k scroll  PgUp/PgDn "));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
     let scroll = loaded

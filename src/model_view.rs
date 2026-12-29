@@ -697,6 +697,9 @@ pub fn parent_dir(dir: &str) -> Option<String> {
 /// Parse an RFC 3339 timestamp into `(unix_seconds, nanoseconds)`.
 fn parse_rfc3339_utc(raw: &str) -> Option<(i64, u32)> {
     let text = raw.trim();
+    if !text.is_ascii() {
+        return None;
+    }
     let bytes = text.as_bytes();
     if bytes.len() < 20 {
         return None;
@@ -716,7 +719,8 @@ fn parse_rfc3339_utc(raw: &str) -> Option<(i64, u32)> {
     let minute = parse_digits(&text[14..16])?;
     let second = parse_digits(&text[17..19])?;
     if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
+        || day == 0
+        || day > days_in_month(year, month)
         || hour > 23
         || minute > 59
         || second > 60
@@ -782,6 +786,20 @@ fn parse_digits(text: &str) -> Option<u32> {
         return None;
     }
     text.parse().ok()
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
@@ -1029,12 +1047,23 @@ mod tests {
             Some((0, 500_000_000))
         );
         assert_eq!(parse_rfc3339_utc("1970-01-01T02:00:00+02:00"), Some((0, 0)));
-        assert_eq!(parse_rfc3339_utc("2026-12-29T11:30:00Z"), {
-            let expected = days_from_civil(2026, 12, 29) * 86400 + 11 * 3600 + 30 * 60;
-            Some((expected, 0))
-        });
+        // Known epoch values checked against `date -u -d`.
+        assert_eq!(
+            parse_rfc3339_utc("2026-12-29T11:30:00Z"),
+            Some((1_798_543_800, 0))
+        );
+        assert_eq!(
+            parse_rfc3339_utc("2024-02-29T00:00:00Z"),
+            Some((1_709_164_800, 0))
+        );
         assert_eq!(parse_rfc3339_utc("not a timestamp"), None);
         assert_eq!(parse_rfc3339_utc("2026-12-29T11:30:00"), None);
+        // Invalid calendar dates and multi-byte input must be rejected safely.
+        assert_eq!(parse_rfc3339_utc("2026-02-29T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_utc("2026-13-01T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_utc("2026-01-00T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_utc("2026-12-29T00:00:00+日本"), None);
+        assert_eq!(parse_rfc3339_utc("日本語のタイムスタンプ"), None);
     }
 
     #[test]

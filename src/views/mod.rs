@@ -19,9 +19,9 @@ use crate::app::{AppState, LoadedState, Notice, OpenState, View};
 use crate::format::format_bytes;
 
 /// Minimum terminal width; below this a "too small" message is shown.
-pub const MIN_WIDTH: u16 = 60;
+pub const MIN_WIDTH: u16 = 80;
 /// Minimum terminal height; below this a "too small" message is shown.
-pub const MIN_HEIGHT: u16 = 16;
+pub const MIN_HEIGHT: u16 = 24;
 
 /// Render the entire application frame.
 pub fn render(frame: &mut Frame, state: &AppState) {
@@ -108,34 +108,35 @@ fn render_view_body(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
 
 fn render_header(frame: &mut Frame, area: Rect, index: &lastref_core::Index) {
     let filesystem = &index.filesystem;
+    let mountpoint = safe_text(&filesystem.mountpoint);
+    let uuid = safe_text(&filesystem.uuid);
+    let scanned_at = safe_text(&index.scanned_at);
     let stale_suffix = if filesystem.stale { "  [STALE]" } else { "" };
-    let full_rest = format!(
-        " {}  {}  {}{}",
-        filesystem.mountpoint, filesystem.uuid, index.scanned_at, stale_suffix
-    );
-    let full_width = " lastref ".len() + full_rest.chars().count();
+    let full_rest = format!(" {mountpoint}  {uuid}  {scanned_at}{stale_suffix}");
+    let full_width = " lastref ".len() + display_width(&full_rest);
 
     let spans = if full_width <= area.width as usize {
         let mut spans = vec![
             Span::styled(" lastref ", accent_style()),
-            Span::raw(format!(
-                " {}  {}  {}",
-                filesystem.mountpoint, filesystem.uuid, index.scanned_at
-            )),
+            Span::raw(format!(" {mountpoint}  {uuid}  {scanned_at}")),
         ];
         if filesystem.stale {
             spans.push(Span::styled("  [STALE]", accent_style()));
         }
         spans
     } else {
-        let scanned_date = index.scanned_at.get(..10).unwrap_or(&index.scanned_at);
+        let scanned_date: String = scanned_at.chars().take(10).collect();
+        let short = short_uuid(&uuid);
+        let fixed = format!("  uuid {short}   scanned {scanned_date}{stale_suffix}");
+        let brand_width = display_width(" lastref ");
+        let available_mount = (area.width as usize)
+            .saturating_sub(brand_width + 1 + display_width(&fixed))
+            .max(1);
+        let mountpoint = truncate_width(&mountpoint, available_mount);
         let mut spans = vec![
             Span::styled(" lastref ", accent_style()),
             Span::raw(format!(
-                " {}   uuid {}   scanned {}",
-                filesystem.mountpoint,
-                short_uuid(&filesystem.uuid),
-                scanned_date
+                " {mountpoint}  uuid {short}   scanned {scanned_date}"
             )),
         ];
         if filesystem.stale {
@@ -171,7 +172,7 @@ fn render_notice(frame: &mut Frame, area: Rect, notice: &Notice) {
     let prefix = if notice.is_error { "!" } else { "i" };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            format!("{prefix} {}", notice.message),
+            format!("{prefix} {}", safe_text(&notice.message)),
             style,
         ))),
         area,
@@ -197,17 +198,18 @@ fn render_status(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         .filter(|item| item.is_partially_selected(selection))
         .count();
     let remaining = index.totals.data_used_bytes.saturating_sub(freed);
-    let mut text = format!("Selected {fully_selected}/{total_items}");
-    if partial > 0 {
-        text.push_str(&format!(" (+{partial}p)"));
-    }
-    text.push_str(&format!(
-        " · freed {} data + {} meta · data {} → {}",
+    let partial_text = if partial > 0 {
+        format!(" (+{partial} partial)")
+    } else {
+        String::new()
+    };
+    let text = format!(
+        "Selected {fully_selected}/{total_items}{partial_text} · freed {} + {} meta · data {} → {}",
         format_bytes(freed),
         format_bytes(freed_metadata),
         format_bytes(index.totals.data_used_bytes),
         format_bytes(remaining),
-    ));
+    );
     frame.render_widget(Paragraph::new(Line::from(text)), area);
 }
 
@@ -246,14 +248,19 @@ fn render_open(frame: &mut Frame, area: Rect, open: &OpenState, recents: &[PathB
         header,
     );
 
+    let block = Block::bordered().title(" Open index ");
+    let inner = block.inner(body);
+    frame.render_widget(block, body);
+    let width = inner.width as usize;
+
     let mut lines = vec![
         Line::raw("Index path (use '-' for stdin):"),
-        Line::from(format!("> {}_", open.input)),
+        Line::from(truncate_width(&format!("> {}_", open.input), width)),
         Line::raw(""),
     ];
     if let Some(error) = &open.error {
         lines.push(Line::from(Span::styled(
-            format!("! {error}"),
+            format!("! {}", safe_text(error)),
             Style::new().add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::raw(""));
@@ -263,17 +270,13 @@ fn render_open(frame: &mut Frame, area: Rect, open: &OpenState, recents: &[PathB
         lines.push(Line::raw("  (none yet)"));
     } else {
         for (position, path) in recents.iter().enumerate() {
-            lines.push(Line::from(format!(
-                "  {}. {}",
-                position + 1,
-                path.display()
+            lines.push(Line::from(truncate_width(
+                &format!("  {}. {}", position + 1, path.display()),
+                width,
             )));
         }
     }
 
-    let block = Block::bordered().title(" Open index ");
-    let inner = block.inner(body);
-    frame.render_widget(block, body);
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 
     render_footer(
@@ -294,15 +297,54 @@ fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
     }
 }
 
-pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
+/// Replace control characters so untrusted index text cannot inject terminal
+/// escape sequences or line breaks.
+pub(crate) fn safe_text(text: &str) -> String {
+    crate::format::sanitize_text(text)
+}
+
+/// Rendered display width of `text` in terminal cells.
+pub(crate) fn display_width(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+/// Truncate `text` to at most `max_width` terminal cells, appending an ellipsis
+/// when truncated. Control characters are sanitized.
+pub(crate) fn truncate_width(text: &str, max_width: usize) -> String {
+    let text = safe_text(text);
+    if display_width(&text) <= max_width {
+        return text;
     }
-    if max_chars == 0 {
+    if max_width == 0 {
         return String::new();
     }
-    let mut out: String = text.chars().take(max_chars - 1).collect();
+    if max_width == 1 {
+        return "…".to_string();
+    }
+    let budget = max_width - 1;
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let mut buf = [0u8; 4];
+        let encoded = ch.encode_utf8(&mut buf);
+        let width = display_width(encoded);
+        if used + width > budget {
+            break;
+        }
+        out.push(ch);
+        used += width;
+    }
     out.push('…');
+    out
+}
+
+/// Truncate and pad `text` to exactly `width` terminal cells.
+pub(crate) fn pad_width(text: &str, width: usize) -> String {
+    let mut out = truncate_width(text, width);
+    let used = display_width(&out);
+    if used < width {
+        out.push_str(&" ".repeat(width - used));
+    }
     out
 }
 
@@ -372,9 +414,66 @@ mod tests {
         let wide = screen(&loaded_state(), 80, 24);
         assert!(wide.contains("11111111-2222-3333-4444-555555555555"));
         assert!(wide.contains("2026-12-29T12:00:00Z"));
-        let narrow = screen(&loaded_state(), MIN_WIDTH, MIN_HEIGHT);
+
+        let mut index = fixture();
+        index.filesystem.mountpoint =
+            "/mnt/a-very-long-mountpoint-name-that-forces-the-header-to-shrink".to_string();
+        let state = AppState::loaded(IndexSource::Stdin, index, Vec::new(), None);
+        let narrow = screen(&state, 80, 24);
         assert!(narrow.contains("uuid 11111111…5555"));
         assert!(narrow.contains("scanned 2026-12-29"));
+    }
+
+    #[test]
+    fn width_helpers_handle_unicode_and_control_characters() {
+        assert_eq!(display_width("abc"), 3);
+        assert_eq!(display_width("日本"), 4);
+        assert_eq!(pad_width("日本", 6), "日本  ");
+        assert_eq!(display_width(&pad_width("日本", 6)), 6);
+        assert_eq!(truncate_width("日本語データ", 5), "日本…");
+        assert_eq!(display_width(&truncate_width("日本語データ", 5)), 5);
+        assert_eq!(truncate_width("short", 10), "short");
+        assert_eq!(truncate_width("abc", 1), "…");
+        assert_eq!(truncate_width("abc", 0), "");
+        let sanitized = truncate_width("a\x1b[2Jb", 40);
+        assert!(!sanitized.contains('\x1b'));
+        assert_eq!(safe_text("a\nb\x1bc"), "a b c");
+    }
+
+    #[test]
+    fn untrusted_index_text_is_sanitized_in_rendering() {
+        let mut index = fixture();
+        index.snapshots[0].display_name = "evil\x1b[2J\nname".to_string();
+        index.snapshots[0].description = Some("desc\x1b]0;pwn\x07".to_string());
+        index.snapshots[0].path = "/.snapshots/\x1b[31mred/snapshot".to_string();
+        index.files[0].path = "/\x1b[2Jevil.bin".to_string();
+        let mut state = AppState::loaded(IndexSource::Stdin, index, Vec::new(), None);
+        let key =
+            |code| crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
+
+        let opening = screen(&state, 80, 24);
+        state.handle_key(key(crossterm::event::KeyCode::Char('2')));
+        let timeline = screen(&state, 80, 24);
+        state.handle_key(key(crossterm::event::KeyCode::Char(' ')));
+        state.handle_key(key(crossterm::event::KeyCode::Char('d')));
+        let modal = screen(&state, 80, 24);
+        state.handle_key(key(crossterm::event::KeyCode::Esc));
+        state.handle_key(key(crossterm::event::KeyCode::Char('4')));
+        state.handle_key(key(crossterm::event::KeyCode::Char('[')));
+        let detail = screen(&state, 80, 24);
+
+        for text in [opening, timeline, modal, detail] {
+            assert!(!text.contains('\x1b'), "escape sequence leaked: {text:?}");
+            assert!(!text.contains('\x07'), "bell leaked: {text:?}");
+        }
+    }
+
+    #[test]
+    fn sub_minimum_terminal_shows_too_small_message() {
+        let state = loaded_state();
+        let text = screen(&state, MIN_WIDTH - 1, MIN_HEIGHT - 1);
+        assert!(text.contains("terminal too small"));
+        assert!(text.contains("79x23"));
     }
 
     #[test]
@@ -420,6 +519,18 @@ mod tests {
         let state = AppState::open_prompt(Vec::new(), None);
         let text = screen(&state, 80, 24);
         assert!(text.contains("(none yet)"));
+    }
+
+    #[test]
+    fn open_screen_shows_full_recent_list_at_minimum_size() {
+        let recents: Vec<PathBuf> = (0..10)
+            .map(|i| PathBuf::from(format!("/tmp/recent-{i}.jsonl")))
+            .collect();
+        let state = AppState::open_prompt(recents, None);
+        let text = screen(&state, MIN_WIDTH, MIN_HEIGHT);
+        for i in 0..10 {
+            assert!(text.contains(&format!("/tmp/recent-{i}.jsonl")));
+        }
     }
 
     #[test]

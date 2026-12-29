@@ -17,14 +17,16 @@ while the UI runs unprivileged locally or over SSH.
 - Reads lastref index v2 (and legacy v1 through lastref-core) from a local
   path or stdin (`-`).
 - Linux only: glibc and musl (including Alpine), x86_64 and aarch64.
+- Minimum terminal size 80×24 (smaller terminals show a clear message).
 
 ## Status
 
-v0.2.0: opening view, timeline multi-selection, read-only delete-command
+v0.2.1: opening view, timeline multi-selection, read-only delete-command
 modal, suggestions via the core optimizer, and per-file/folder detail
 drill-down over `lastref scan --detail` records, plus open prompt with recent
 paths, help overlay, reload, stale/inconsistent warnings, and safe terminal
-setup/restore.
+setup/restore. v0.2.1 is a polish release hardening terminal/Unicode safety,
+minimum-size layout (80×24), detail root sync, and text-entry behavior.
 
 ## Build and run
 
@@ -52,7 +54,7 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 - `d`: read-only delete commands for the current selection (never executed).
 - Suggestions: type a target (`B`, `K/KiB`, `M/MiB`, `G/GiB`, `T/TiB`, binary
   units; `KB/MB/GB/TB` are rejected as ambiguous), `Enter` run, `y` apply to
-  the timeline, `t` set the target to the maximum when unreachable, `Esc`
+  the timeline, `t` set the maximum target and rerun when unreachable, `Esc`
   back to the timeline.
 - Detail (needs an index scanned with `lastref scan --detail`): `j/k` or
   arrows move focus, `PgUp/PgDn`, `Home/End`; `Enter` opens the focused
@@ -69,9 +71,11 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 
 - **v0.1.0** — opening view, timeline multi-selection with live freed total,
   read-only delete-command modal, suggestions via the core optimizer.
-- **v0.2.0** (this release) — per-file/folder detail view over core v0.5
-  `FileDetail` records (folder drill-down, sorting, path filter, missing-detail
-  guidance).
+- **v0.2.0** — per-file/folder detail view over core v0.5 `FileDetail`
+  records (folder drill-down, sorting, path filter, missing-detail guidance).
+- **v0.2.1** (this release) — polish: strict 80×24 minimum, Unicode display
+  width and control-character sanitization, detail root follow/filter fixes,
+  clearer status/help, and no-TTY error handling.
 - **Later (candidates)** — timeline filter/search, snapshot comparison,
   OSC52 copy, saved selections.
 

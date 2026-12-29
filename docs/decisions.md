@@ -22,8 +22,10 @@
   restores the terminal and returns an error cleanly if the terminal cannot be
   initialized; an RAII guard also calls `ratatui::restore()` on normal return
   and errors. Ctrl-C is handled as a key event through the normal quit path.
-- **Minimum terminal:** 60×16; smaller terminals show a "terminal too small"
-  message instead of rendering a broken frame.
+- **Minimum terminal:** originally 60×16 in T0, tightened to **80×24** during
+  polish so the header metadata, footers, opening view warnings, timeline
+  detail pane, and modal all fit without clipping. Smaller terminals show a
+  "terminal too small" message instead of rendering a broken frame.
 - **Byte units (for T1+):** binary units everywhere (`1 KiB = 1024 B`);
   formatter emits `B/KiB/MiB/GiB/TiB`; target parser accepts `B`, `KiB/K`,
   `MiB/M`, `GiB/G`, `TiB/T` and rejects ambiguous `KB/MB/GB/TB`.
@@ -100,3 +102,25 @@
   Rendering only walks the visible window.
 - **Reload:** same-filesystem reload keeps the selected root/directory/filter/
   sort when still valid; stale roots fall back to automatic selection.
+
+## 2026-12-29 — Perfection pass (v0.2.1)
+
+- **Minimum terminal raised to 80×24** so all standard screens fit without
+  clipping; a smaller terminal gets the too-small message. The full header is
+  used when it fits (exactly 80 columns with a stale badge at 80×24) and a
+  compact header with a width-clipped mountpoint below that.
+- **Detail root sync:** entering Detail from Timeline now follows the focused
+  timeline snapshot's root (if it has detail records), unless the selected root
+  already belongs to that snapshot. Entering from other views keeps the chosen
+  root. Going up a directory clears the filter along with entering a folder.
+- **Unicode and terminal safety:** column padding/truncation is display-width
+  aware (CJK/wide characters), timestamps are sliced by chars and validated
+  with the ASCII check + real calendar dates, and all untrusted index strings
+  (names, descriptions, paths, commands, notices) have control characters
+  sanitized before rendering so crafted indexes cannot inject escape sequences
+  or line breaks. Command modal warnings/keys stay fixed while commands scroll.
+- **Suggestions:** `t` on an unreachable result fills the maximum target and
+  immediately reruns the optimizer.
+- **No-TTY behavior:** starting without an index and without a terminal exits
+  non-zero with a clear "cannot initialize terminal (is this a TTY?)" error
+  instead of a raw OS error.

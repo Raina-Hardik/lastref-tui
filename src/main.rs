@@ -53,7 +53,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_tui(mut state: AppState) -> std::io::Result<()> {
-    let mut terminal = ratatui::try_init()?;
+    let mut terminal = ratatui::try_init().map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!("cannot initialize terminal (is this a TTY?): {error}"),
+        )
+    })?;
     let _guard = TerminalGuard;
 
     loop {

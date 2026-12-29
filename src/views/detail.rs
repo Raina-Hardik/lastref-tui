@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, Paragraph};
 use crate::app::LoadedState;
 use crate::format::format_bytes;
 use crate::model_view::{DetailEntry, DetailEntryKind};
-use crate::views::{accent_style, truncate_chars};
+use crate::views::{accent_style, pad_width, safe_text, truncate_width};
 
 pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     if !loaded.index.has_detail() {
@@ -77,39 +77,48 @@ fn render_meta(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             .map(|position| (position, info))
     }) {
         Some((position, info)) => format!(
-            "Root {}/{}: {}  ({} files, {})",
+            "Root {}/{}: {}  ({} files, {})  {}",
             position + 1,
             detail.roots.len(),
-            info.label,
+            safe_text(&info.label),
             info.file_count,
-            format_bytes(info.total_bytes)
+            format_bytes(info.total_bytes),
+            safe_text(&info.path),
         ),
         None => "Root: (none)".to_string(),
     };
-    frame.render_widget(Paragraph::new(Line::from(root_line)), first);
+    let width = first.width as usize;
+    frame.render_widget(
+        Paragraph::new(Line::from(truncate_width(&root_line, width))),
+        first,
+    );
 
     let dir_display = if detail.dir.is_empty() {
-        "/"
+        "/".to_string()
     } else {
-        &detail.dir
+        safe_text(&detail.dir)
     };
     let line = if detail.editing_filter {
         format!(
-            "Filter [editing; Enter done, Esc clear]: {keeping}   (/{dir_display})",
-            keeping = detail.filter
+            "Filter [editing; Enter done, Esc clear]: {}   ({dir_display})",
+            safe_text(&detail.filter)
         )
     } else {
         let filter_display = if detail.filter.is_empty() {
             "(none)".to_string()
         } else {
-            format!("\"{}\"", truncate_chars(&detail.filter, 18))
+            format!("\"{}\"", truncate_width(&detail.filter, 18))
         };
         format!(
             "Dir: {dir_display}   Sort: {}   Filter: {filter_display}   [/] root  s sort",
             detail.sort.label()
         )
     };
-    frame.render_widget(Paragraph::new(Line::from(line)), second);
+    let width = second.width as usize;
+    frame.render_widget(
+        Paragraph::new(Line::from(truncate_width(&line, width))),
+        second,
+    );
 }
 
 fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
@@ -138,24 +147,29 @@ fn render_list(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         .min(detail.entries.len().saturating_sub(rows));
     let mut lines = Vec::new();
     for (index, entry) in detail.entries.iter().enumerate().skip(start).take(rows) {
-        lines.push(entry_line(entry, index == detail.focus));
+        lines.push(entry_line(
+            entry,
+            index == detail.focus,
+            inner.width as usize,
+        ));
     }
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-fn entry_line(entry: &DetailEntry, focused: bool) -> Line<'static> {
+fn entry_line(entry: &DetailEntry, focused: bool, width: usize) -> Line<'static> {
     let focus_marker = if focused { '>' } else { ' ' };
     let kind = match entry.kind {
         DetailEntryKind::Folder { .. } => "D",
         DetailEntryKind::File { .. } => "F",
     };
-    let name = truncate_chars(&entry.name, 16);
-    let row = format!(
-        "{focus_marker} [{kind}] {name:<16} {:>10} {:>10} {:>10}",
+    let name = pad_width(&entry.name, 16);
+    let raw = format!(
+        "{focus_marker} [{kind}] {name} {:>10} {:>10} {:>10}",
         format_bytes(entry.bytes),
         format_bytes(entry.exclusive_bytes),
         format_bytes(entry.shared_bytes)
     );
+    let row = truncate_width(&raw, width);
     if focused {
         Line::from(Span::styled(row, accent_style()))
     } else {
@@ -181,15 +195,22 @@ fn render_info(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             "File: root {root_id}; descriptive bytes only (selection totals come from extent groups)"
         ),
     };
+    let width = inner.width as usize;
     let lines = vec![
-        Line::from(format!("Path: {}", truncate_chars(&entry.path, 100))),
-        Line::from(format!(
-            "Size: {}   Exclusive: {}   Shared: {}",
-            format_bytes(entry.bytes),
-            format_bytes(entry.exclusive_bytes),
-            format_bytes(entry.shared_bytes),
+        Line::from(truncate_width(
+            &format!("Path: {}", safe_text(&entry.path)),
+            width,
         )),
-        Line::from(context),
+        Line::from(truncate_width(
+            &format!(
+                "Size: {}   Exclusive: {}   Shared: {}",
+                format_bytes(entry.bytes),
+                format_bytes(entry.exclusive_bytes),
+                format_bytes(entry.shared_bytes),
+            ),
+            width,
+        )),
+        Line::from(truncate_width(&context, width)),
     ];
     frame.render_widget(Paragraph::new(lines), inner);
 }
@@ -236,6 +257,7 @@ mod tests {
         assert!(text.contains("Detail view") || text.contains("Detail:"));
         assert!(text.contains("Root"));
         assert!(text.contains("1 [snapper/root]"));
+        assert!(text.contains("/.snapshots/1/snapshot"));
         assert!(text.contains("/file.bin"));
         assert!(text.contains("Size: 8.0 KiB"));
     }

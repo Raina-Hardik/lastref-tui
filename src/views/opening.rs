@@ -20,14 +20,12 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
             "STALE: the filesystem changed during the scan; figures are a point-in-time snapshot and may be inconsistent. Rescan for reliable results.",
             Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
         )));
-        lines.push(Line::raw(""));
     }
 
     lines.push(Line::from(Span::styled(
         "Why is this disk full?",
         Style::new().add_modifier(Modifier::BOLD),
     )));
-    lines.push(Line::raw(""));
 
     let denominator = if buckets.consistent {
         if buckets.data_used_bytes > 0 {
@@ -55,7 +53,6 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         Span::raw("Data bar  "),
         Span::styled(bar, Style::new().add_modifier(Modifier::BOLD)),
     ]));
-    lines.push(Line::raw(""));
 
     let rows = [
         ("█", "Live data (held by live roots)", buckets.live_bytes),
@@ -72,7 +69,6 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         )));
     }
 
-    lines.push(Line::raw(""));
     lines.push(Line::from(format!(
         "Data used: {}   (accounted in groups: {})",
         format_bytes(buckets.data_used_bytes),
@@ -93,7 +89,6 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
         format_bytes(buckets.metadata_used_bytes),
         format_bytes(buckets.system_used_bytes),
     )));
-    lines.push(Line::raw(""));
     lines.push(Line::from(format!(
         "Selecting snapshots can free only one-snapshot and shared-snapshot data (up to {}).",
         format_bytes(
@@ -104,7 +99,6 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     )));
 
     if index.snapshots.is_empty() {
-        lines.push(Line::raw(""));
         lines.push(Line::from(
             "No snapshots found. Configure Snapper or Timeshift and rescan.",
         ));
@@ -189,6 +183,18 @@ mod tests {
         assert!(text.contains("Metadata used: 8.0 KiB"));
         assert!(text.contains("System used: 64 B"));
         assert!(text.contains("Selecting snapshots can free only"));
+    }
+
+    #[test]
+    fn opening_view_shows_metadata_and_warnings_at_minimum_size() {
+        let mut index = fixture();
+        index.filesystem.stale = true;
+        index.totals.data_used_bytes = index.totals.data_used_bytes.saturating_add(4096);
+        let text = render_screen(&state_with(index), MIN_WIDTH, MIN_HEIGHT);
+        assert!(text.contains("STALE:"));
+        assert!(text.contains("Warning: buckets sum to"));
+        assert!(text.contains("Metadata used: 8.0 KiB"));
+        assert!(text.contains("System used: 64 B"));
     }
 
     #[test]
