@@ -64,7 +64,6 @@ pub fn format_timestamp(timestamp: Option<&str>) -> String {
 pub enum TargetParseError {
     Empty,
     InvalidNumber,
-    AmbiguousDecimalUnit(String),
     UnknownUnit(String),
     Zero,
     NotWholeBytes,
@@ -74,21 +73,11 @@ pub enum TargetParseError {
 impl fmt::Display for TargetParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Empty => write!(f, "enter a target size (for example '10 GiB')"),
+            Self::Empty => write!(f, "enter a target size (for example '10 GB')"),
             Self::InvalidNumber => write!(f, "invalid number"),
-            Self::AmbiguousDecimalUnit(unit) => write!(
-                f,
-                "'{unit}' is ambiguous; use '{}' (binary units, 1 KiB = 1024 B)",
-                match unit.to_ascii_lowercase().as_str() {
-                    "kb" => "KiB",
-                    "mb" => "MiB",
-                    "gb" => "GiB",
-                    _ => "TiB",
-                }
-            ),
             Self::UnknownUnit(unit) => write!(
                 f,
-                "unknown unit '{unit}'; use B, K/KiB, M/MiB, G/GiB, T/TiB"
+                "unknown unit '{unit}'; use B, K/KB/KiB, M/MB/MiB, G/GB/GiB, T/TB/TiB"
             ),
             Self::Zero => write!(f, "target must be greater than zero"),
             Self::NotWholeBytes => write!(f, "value is not a whole number of bytes"),
@@ -101,10 +90,10 @@ impl std::error::Error for TargetParseError {}
 
 /// Parse a target byte amount using binary units.
 ///
-/// Accepted forms: raw digits (bytes), `B`, `KiB`/`K`, `MiB`/`M`, `GiB`/`G`,
-/// `TiB`/`T` (case-insensitive, optional whitespace before the suffix).
+/// Accepted forms: raw digits (bytes), `B`, `K`/`KB`/`KiB`, `M`/`MB`/`MiB`,
+/// `G`/`GB`/`GiB`, `T`/`TB`/`TiB` (case-insensitive, optional whitespace
+/// before the suffix). All suffixes are binary (1 KB = 1 KiB = 1024 B).
 /// Fractions are accepted only when they resolve to a whole number of bytes.
-/// Ambiguous decimal-looking units (`KB`, `MB`, `GB`, `TB`) are rejected.
 pub fn parse_byte_target(input: &str) -> Result<u64, TargetParseError> {
     let text = input.trim();
     if text.is_empty() {
@@ -145,15 +134,10 @@ pub fn parse_byte_target(input: &str) -> Result<u64, TargetParseError> {
 
     let power = match unit_text.to_ascii_lowercase().as_str() {
         "" | "b" => 0u32,
-        "k" | "kib" => 1,
-        "m" | "mib" => 2,
-        "g" | "gib" => 3,
-        "t" | "tib" => 4,
-        "kb" | "mb" | "gb" | "tb" => {
-            return Err(TargetParseError::AmbiguousDecimalUnit(
-                unit_text.to_string(),
-            ));
-        }
+        "k" | "kb" | "kib" => 1,
+        "m" | "mb" | "mib" => 2,
+        "g" | "gb" | "gib" => 3,
+        "t" | "tb" | "tib" => 4,
         _ => return Err(TargetParseError::UnknownUnit(unit_text.to_string())),
     };
 
@@ -258,6 +242,16 @@ mod tests {
     }
 
     #[test]
+    fn parse_accepts_kb_mb_gb_tb_as_binary() {
+        assert_eq!(parse_byte_target("3kb"), Ok(3 * 1024));
+        assert_eq!(parse_byte_target("3 KB"), Ok(3 * 1024));
+        assert_eq!(parse_byte_target("2 MB"), Ok(2 * 1024 * 1024));
+        assert_eq!(parse_byte_target("5 GB"), Ok(5 * 1024 * 1024 * 1024));
+        assert_eq!(parse_byte_target("1 TB"), Ok(1024u64.pow(4)));
+        assert_eq!(parse_byte_target("1 kb"), parse_byte_target("1 KiB"));
+    }
+
+    #[test]
     fn parse_exact_fractions() {
         assert_eq!(parse_byte_target("1.5 KiB"), Ok(1536));
         assert_eq!(parse_byte_target("0.5 MiB"), Ok(512 * 1024));
@@ -274,21 +268,6 @@ mod tests {
             parse_byte_target("1.5 B"),
             Err(TargetParseError::NotWholeBytes)
         );
-    }
-
-    #[test]
-    fn parse_rejects_ambiguous_decimal_units() {
-        for (input, suggestion) in [
-            ("1 KB", "KiB"),
-            ("1 MB", "MiB"),
-            ("1 GB", "GiB"),
-            ("1 TB", "TiB"),
-        ] {
-            let error = parse_byte_target(input).unwrap_err();
-            let message = error.to_string();
-            assert!(message.contains("ambiguous"), "{message}");
-            assert!(message.contains(suggestion), "{message}");
-        }
     }
 
     #[test]

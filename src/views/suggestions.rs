@@ -41,7 +41,7 @@ pub fn render(frame: &mut Frame, area: Rect, loaded: &LoadedState) {
     );
     lines.push(Line::from(Span::styled(input_text, theme::selected_row())));
     lines.push(Line::from(Span::styled(
-        "Examples: 500 MiB · 10 GiB · 2 TiB   (binary units: 1 GiB = 1024 MiB)",
+        "Examples: 500 MB · 10 GB · 2 TB   (binary units: 1 GB = 1024 MB)",
         theme::muted(),
     )));
     if let Some(error) = &suggestions.parse_error {
@@ -203,7 +203,7 @@ mod tests {
         let text = render_screen(&state, 80, 24);
         assert!(text.contains("Free space"));
         assert!(text.contains("How much space do you want to free?"));
-        assert!(text.contains("Examples: 500 MiB"));
+        assert!(text.contains("Examples: 500 MB"));
         assert!(text.contains("Deleting all snapshots frees at most"));
         assert!(text.contains("6.0 KiB"));
         assert!(text.contains("Type a target"));
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn suggestions_parse_error_is_shown() {
         let mut state = suggestions_state("", None);
-        for c in "5 GB".chars() {
+        for c in "5 XB".chars() {
             press(&mut state, c);
         }
         state.handle_key(crossterm::event::KeyEvent::new(
@@ -259,7 +259,7 @@ mod tests {
         ));
         let text = render_screen(&state, 80, 24);
         assert!(text.contains("!"));
-        assert!(text.contains("ambiguous"));
+        assert!(text.contains("unknown unit"));
     }
 
     #[test]

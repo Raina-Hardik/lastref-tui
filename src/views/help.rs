@@ -31,7 +31,7 @@ pub fn render(frame: &mut Frame, area: Rect) {
         Line::raw("  a all   c clear   i invert   d delete commands"),
         Line::raw(""),
         heading("Free space"),
-        Line::raw("  type a size to free (e.g. 10 GiB); results update live"),
+        Line::raw("  size: 500MB, 10GB, 2TB (KB/MB/GB/TB = binary, live results)"),
         Line::raw("  Enter validate   y apply to Timeline   t max   Esc timeline"),
         Line::raw(""),
         Line::raw("  Detail: jk move  Enter folder  Bksp/Left up  [/] root  s sort"),

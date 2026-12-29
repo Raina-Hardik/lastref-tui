@@ -21,8 +21,10 @@ while the UI runs unprivileged locally or over SSH.
 
 ## Status
 
-v0.4.1: clearer “Free space” screen — renamed tab and plain-language flow for
-choosing a target size and seeing the fewest snapshots to delete. v0.4.0
+v0.4.2: lenient size units — `3kb`, `3KB`, `3KiB`, `3k` all work and mean
+binary KiB (1 KB = 1 KiB = 1024 B); examples use common `MB/GB/TB` spelling.
+v0.4.1 clarified the “Free space” screen — renamed tab and plain-language flow
+for choosing a target size and seeing the fewest snapshots to delete. v0.4.0
 brought the simpler, spacious UI: full-width dashboard with small margins and
 inner padding, centered status/key-hint footer, interactive disk-usage
 treemap you can walk with arrows and open with Enter to read bucket and entry
@@ -62,12 +64,13 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
   `Space`/`Enter` toggle the focused snapshot; `a` select all, `c` clear,
   `i` invert.
 - `d`: read-only delete commands for the current selection (never executed).
-- Free space: answer “how much space do you want to free?” (`B`, `K/KiB`,
-  `M/MiB`, `G/GiB`, `T/TiB`, binary units; `KB/MB/GB/TB` are rejected as
-  ambiguous). It shows the fewest snapshots to delete and how much that frees;
-  results update live as you type, `Enter` validates/runs, `y` selects those
-  snapshots on the Timeline (then `d` shows the delete command), `t` retries
-  with the maximum freeable size when unreachable, `Esc` back to the Timeline.
+- Free space: answer “how much space do you want to free?” (`B`,
+  `K/KB/KiB`, `M/MB/MiB`, `G/GB/GiB`, `T/TB/TiB` — all binary, so
+  1 KB = 1 KiB = 1024 B, 1 GB = 1024 MB). It shows the fewest snapshots to
+  delete and how much that frees; results update live as you type, `Enter`
+  validates/runs, `y` selects those snapshots on the Timeline (then `d` shows
+  the delete command), `t` retries with the maximum freeable size when
+  unreachable, `Esc` back to the Timeline.
 - Detail (needs an index scanned with `lastref scan --detail`): `j/k` or
   arrows move focus, `PgUp/PgDn`, `Home/End`; `Enter` opens the focused
   folder; `Backspace` or `Left` goes up a directory; `[`/`]` cycles roots;
@@ -98,10 +101,13 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
   (arrows/Enter/Backspace to read bucket and entry details), full-panel
   Suggestions form with live results, filter input removed from Detail,
   centered padded popups.
-- **v0.4.1** (this release) — Screen 3 renamed and rewritten as “Free space”
-  in plain language: “How much space do you want to free?”, example units,
-  “Delete these N snapshots to free X”, and explicit next step (`y` selects
-  them on the Timeline, then `d` shows the delete command).
+- **v0.4.1** — Screen 3 renamed and rewritten as “Free space” in plain
+  language: “How much space do you want to free?”, example units, “Delete
+  these N snapshots to free X”, and explicit next step (`y` selects them on
+  the Timeline, then `d` shows the delete command).
+- **v0.4.2** (this release) — accepts common `KB/MB/GB/TB` spellings as
+  binary units alongside `KiB/MiB/GiB/TiB` and short `K/M/G/T`; only unknown
+  unit suffixes are rejected.
 - **Later (candidates)** — timeline search, snapshot comparison, OSC52 copy,
   saved selections.
 
