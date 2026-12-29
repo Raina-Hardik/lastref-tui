@@ -451,7 +451,8 @@ impl AppState {
         }
 
         if let IndexSource::Path(path) = &source {
-            source::remember_recent(&mut self.recents, path);
+            let recent_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            source::remember_recent(&mut self.recents, &recent_path);
             if let Some(file) = &self.recents_file {
                 let _ = source::save_recents(file, &self.recents);
             }
@@ -863,13 +864,17 @@ impl AppState {
                 }
                 return Action::None;
             }
-            KeyCode::Tab => {
+            KeyCode::Tab | KeyCode::Down | KeyCode::Up => {
                 if self.recents.is_empty() {
                     return Action::None;
                 }
-                let next = match self.open.as_ref().and_then(|open| open.recent_cursor) {
-                    Some(index) if index + 1 < self.recents.len() => index + 1,
-                    _ => 0,
+                let forward = key.code != KeyCode::Up;
+                let current = self.open.as_ref().and_then(|open| open.recent_cursor);
+                let next = match (current, forward) {
+                    (None, true) => 0,
+                    (None, false) => self.recents.len() - 1,
+                    (Some(index), true) => (index + 1) % self.recents.len(),
+                    (Some(index), false) => (index + self.recents.len() - 1) % self.recents.len(),
                 };
                 if let Some(open) = &mut self.open {
                     open.recent_cursor = Some(next);
@@ -879,16 +884,35 @@ impl AppState {
                 return Action::None;
             }
             KeyCode::Enter => {
-                let Some(open) = self.open.as_mut() else {
+                let typed = self
+                    .open
+                    .as_ref()
+                    .map(|open| open.input.trim().to_string())
+                    .unwrap_or_default();
+                let choice = if typed.is_empty() {
+                    let index = self
+                        .open
+                        .as_ref()
+                        .and_then(|open| open.recent_cursor)
+                        .unwrap_or(0);
+                    self.recents
+                        .get(index)
+                        .or_else(|| self.recents.first())
+                        .map(|path| path.display().to_string())
+                } else {
+                    Some(typed)
+                };
+                let Some(choice) = choice else {
+                    if let Some(open) = &mut self.open {
+                        open.error = Some("enter an index path (or '-' for stdin)".to_string());
+                    }
                     return Action::None;
                 };
-                let input = open.input.trim().to_string();
-                if input.is_empty() {
-                    open.error = Some("enter an index path (or '-' for stdin)".to_string());
-                    return Action::None;
+                if let Some(open) = &mut self.open {
+                    open.error = None;
+                    open.input = choice.clone();
                 }
-                open.error = None;
-                return Action::Load(IndexSource::from_arg(&input));
+                return Action::Load(IndexSource::from_arg(&choice));
             }
             _ => {}
         }
@@ -1040,6 +1064,40 @@ mod tests {
         assert_eq!(state.open.as_ref().unwrap().input, "/b.jsonl");
         state.handle_key(key(KeyCode::Tab));
         assert_eq!(state.open.as_ref().unwrap().input, "/a.jsonl");
+    }
+
+    #[test]
+    fn open_prompt_empty_enter_loads_first_or_selected_recent() {
+        let recents = vec![PathBuf::from("/a.jsonl"), PathBuf::from("/b.jsonl")];
+        let mut state = AppState::open_prompt(recents.clone(), None);
+        assert_eq!(
+            state.handle_key(key(KeyCode::Enter)),
+            Action::Load(IndexSource::Path(PathBuf::from("/a.jsonl")))
+        );
+        // Up/Down move the recent selection and fill the path field.
+        state.handle_key(key(KeyCode::Up));
+        assert_eq!(state.open.as_ref().unwrap().recent_cursor, Some(1));
+        assert_eq!(state.open.as_ref().unwrap().input, "/b.jsonl");
+        state.handle_key(key(KeyCode::Down));
+        assert_eq!(state.open.as_ref().unwrap().input, "/a.jsonl");
+        state.handle_key(key(KeyCode::Down));
+        assert_eq!(
+            state.handle_key(key(KeyCode::Enter)),
+            Action::Load(IndexSource::Path(PathBuf::from("/b.jsonl")))
+        );
+    }
+
+    #[test]
+    fn open_prompt_typed_path_overrides_recent_selection() {
+        let recents = vec![PathBuf::from("/a.jsonl")];
+        let mut state = AppState::open_prompt(recents, None);
+        for c in "/typed.jsonl".chars() {
+            state.handle_key(key(KeyCode::Char(c)));
+        }
+        assert_eq!(
+            state.handle_key(key(KeyCode::Enter)),
+            Action::Load(IndexSource::Path(PathBuf::from("/typed.jsonl")))
+        );
     }
 
     #[test]

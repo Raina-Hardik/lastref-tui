@@ -21,12 +21,15 @@ while the UI runs unprivileged locally or over SSH.
 
 ## Status
 
-v0.2.1: opening view, timeline multi-selection, read-only delete-command
+v0.2.2: opening view, timeline multi-selection, read-only delete-command
 modal, suggestions via the core optimizer, and per-file/folder detail
 drill-down over `lastref scan --detail` records, plus open prompt with recent
 paths, help overlay, reload, stale/inconsistent warnings, and safe terminal
-setup/restore. v0.2.1 is a polish release hardening terminal/Unicode safety,
-minimum-size layout (80×24), detail root sync, and text-entry behavior.
+setup/restore. v0.2.1 hardened terminal/Unicode safety, minimum-size layout
+(80×24), detail root sync, and text-entry behavior. v0.2.2 makes the open
+prompt immediately usable: Up/Down/Tab select recent indexes, an empty path
+plus Enter loads the selected recent, and recents are stored as canonical
+absolute paths.
 
 ## Build and run
 
@@ -64,8 +67,9 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
   shows how to rescan and remains usable.
 - `o` open another index, `r` reload the current file, `?` help,
   `q` or `Ctrl-C` quit.
-- Open prompt: `Enter` load, `Tab` cycle recent paths, `Backspace` edit,
-  `Esc` cancel.
+- Open prompt: `Enter` load the typed path (or the selected recent when the
+  path is empty), `Tab`/`Up`/`Down` select recent paths, `Backspace` edit,
+  `Esc` back/quit.
 
 ## Roadmap
 
@@ -73,9 +77,11 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
   read-only delete-command modal, suggestions via the core optimizer.
 - **v0.2.0** — per-file/folder detail view over core v0.5 `FileDetail`
   records (folder drill-down, sorting, path filter, missing-detail guidance).
-- **v0.2.1** (this release) — polish: strict 80×24 minimum, Unicode display
-  width and control-character sanitization, detail root follow/filter fixes,
-  clearer status/help, and no-TTY error handling.
+- **v0.2.1** — polish: strict 80×24 minimum, Unicode display width and
+  control-character sanitization, detail root follow/filter fixes, clearer
+  status/help, and no-TTY error handling.
+- **v0.2.2** (this release) — open prompt selectable recents/empty-Enter
+  load, canonical recent paths, clearer prompt instructions/footer.
 - **Later (candidates)** — timeline filter/search, snapshot comparison,
   OSC52 copy, saved selections.
 
