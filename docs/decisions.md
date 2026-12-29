@@ -195,3 +195,18 @@
   breadcrumb/sort line.
 - **Help/modal/prompt:** padded popup content, help includes the Why
   walkthrough and no longer mentions filter mode.
+
+## 2026-12-29 — Screen 3 clarity: “Free space” (v0.4.1)
+
+- The third screen answers one question: “how much space do you want to
+  free?” It is renamed from `Suggest` to `Free space`, uses plain-language
+  copy and examples (500 MiB / 10 GiB / 2 TiB), and states the maximum
+  possible saving up front.
+- Results show the user-facing action first (“Delete these N snapshots to
+  free at least your target:”), the snapshot list, the actual freed bytes and
+  exact/approximate badge, then the next step: `y` selects those snapshots on
+  the Timeline (where `d` shows the read-only delete command). Internal
+  “root(s)” counting is no longer shown unless a Timeshift snapshot is
+  partially selected.
+- This is the core optimizer in the UI: it chooses the fewest snapshots whose
+  deletion frees at least the requested target using shared-extent accounting.

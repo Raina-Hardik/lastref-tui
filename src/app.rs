@@ -74,7 +74,7 @@ impl View {
         match self {
             Self::Opening => "why",
             Self::Timeline => "timeline",
-            Self::Suggestions => "suggest",
+            Self::Suggestions => "free space",
             Self::Detail => "detail",
         }
     }
@@ -1019,10 +1019,9 @@ fn apply_suggestion(loaded: &mut LoadedState) -> bool {
     }
     loaded.view = View::Timeline;
     loaded.notice = Some(Notice {
-        message: format!(
-            "Applied suggestion: {} root id(s) selected",
-            suggested_roots.len()
-        ),
+        message:
+            "Suggestion applied: snapshots selected on Timeline (press d for the delete command)."
+                .to_string(),
         is_error: false,
     });
     true

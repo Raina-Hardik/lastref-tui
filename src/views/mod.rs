@@ -177,7 +177,7 @@ fn tabs_spans(active: View) -> (Vec<Span<'static>>, usize) {
     const TABS: [(View, &str); 4] = [
         (View::Opening, "1 Why"),
         (View::Timeline, "2 Timeline"),
-        (View::Suggestions, "3 Suggest"),
+        (View::Suggestions, "3 Free space"),
         (View::Detail, "4 Detail"),
     ];
     let mut spans = Vec::new();

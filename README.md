@@ -21,11 +21,13 @@ while the UI runs unprivileged locally or over SSH.
 
 ## Status
 
-v0.4.0: simpler, spacious UI — full-width dashboard with small margins and
+v0.4.1: clearer “Free space” screen — renamed tab and plain-language flow for
+choosing a target size and seeing the fewest snapshots to delete. v0.4.0
+brought the simpler, spacious UI: full-width dashboard with small margins and
 inner padding, centered status/key-hint footer, interactive disk-usage
 treemap you can walk with arrows and open with Enter to read bucket and entry
 details (Backspace/Esc back), clean side-by-side timeline/detail panels,
-full-panel Suggestions form with live results, centered open/help/modal
+full-panel Free space form with live results, centered open/help/modal
 popups, and no filter-input mode in Detail. Functionality: timeline
 multi-selection, read-only delete-command modal, core optimizer suggestions,
 per-file/folder detail over `lastref scan --detail` records, open prompt with
@@ -50,8 +52,9 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 
 ## Keys
 
-- Views: `1` why is the disk full, `2` timeline, `3` suggestions,
-  `4` detail, `Tab`/`BackTab` cycle.
+- Views: `1` why is the disk full, `2` timeline, `3` free space (choose a
+  target size and see the fewest snapshots to delete), `4` detail,
+  `Tab`/`BackTab` cycle.
 - Why: arrows/`hjkl` move between the colored disk-usage tiles, `Enter`
   opens the bucket, `Enter` again reads an entry's details, `Backspace`/`Esc`
   steps back out to the treemap.
@@ -59,10 +62,12 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
   `Space`/`Enter` toggle the focused snapshot; `a` select all, `c` clear,
   `i` invert.
 - `d`: read-only delete commands for the current selection (never executed).
-- Suggestions: type a target (`B`, `K/KiB`, `M/MiB`, `G/GiB`, `T/TiB`, binary
-  units; `KB/MB/GB/TB` are rejected as ambiguous); results update live as you
-  type, `Enter` validates/runs, `y` applies to the timeline, `t` sets the
-  maximum target and reruns when unreachable, `Esc` back to the timeline.
+- Free space: answer “how much space do you want to free?” (`B`, `K/KiB`,
+  `M/MiB`, `G/GiB`, `T/TiB`, binary units; `KB/MB/GB/TB` are rejected as
+  ambiguous). It shows the fewest snapshots to delete and how much that frees;
+  results update live as you type, `Enter` validates/runs, `y` selects those
+  snapshots on the Timeline (then `d` shows the delete command), `t` retries
+  with the maximum freeable size when unreachable, `Esc` back to the Timeline.
 - Detail (needs an index scanned with `lastref scan --detail`): `j/k` or
   arrows move focus, `PgUp/PgDn`, `Home/End`; `Enter` opens the focused
   folder; `Backspace` or `Left` goes up a directory; `[`/`]` cycles roots;
@@ -88,11 +93,15 @@ ssh sempre 'sudo lastref scan --mountpoint / --output -' | ./target/release/last
 - **v0.3.0** — Impala/diskonaut-style responsive UI redesign: colored rounded
   panels/tabs, treemap opening view, side-by-side timeline/detail panels,
   centered cards, live suggestions, highlighted rows and key-hint footers.
-- **v0.4.0** (this release) — super-simple spacious UI: full-width dashboard
-  with inner padding and centered footer/status, interactive treemap
-  walkthrough (arrows/Enter/Backspace to read bucket and entry details),
-  full-panel Suggestions form with live results, filter input removed from
-  Detail, centered padded popups.
+- **v0.4.0** — super-simple spacious UI: full-width dashboard with inner
+  padding and centered footer/status, interactive treemap walkthrough
+  (arrows/Enter/Backspace to read bucket and entry details), full-panel
+  Suggestions form with live results, filter input removed from Detail,
+  centered padded popups.
+- **v0.4.1** (this release) — Screen 3 renamed and rewritten as “Free space”
+  in plain language: “How much space do you want to free?”, example units,
+  “Delete these N snapshots to free X”, and explicit next step (`y` selects
+  them on the Timeline, then `d` shows the delete command).
 - **Later (candidates)** — timeline search, snapshot comparison, OSC52 copy,
   saved selections.
 

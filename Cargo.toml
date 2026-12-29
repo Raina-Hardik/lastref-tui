@@ -1,6 +1,6 @@
 [package]
 name = "lastref-tui"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Terminal UI for lastref, a read-only Btrfs snapshot space explorer."
